@@ -4,6 +4,7 @@
 //
 // A vehicle a has: kind; x, z in metres; h heading in radians (0 is east); v 3D model; d its figures;
 //   E the street edge it is on, s metres along it, next the edge after that
+//   y height of the road under it, more than 0 on a flyover, and tilt, its slope there in radians
 //   sp speed and want the speed it likes, m/s; off 0..1 picks its lane
 //   stuck, ghost, way, knock  timers in seconds: waiting, driving through others, making room, knocked
 //   kx, kz, kr  a knock from your car, sideways in m/s and turning in radians per second
@@ -101,6 +102,7 @@ export class Traffic {
       if (this.a.some(b => Math.hypot(b.x - px, b.z - pz) < 9)) continue;
       a.x = px;
       a.z = pz;
+      a.y = a.tilt = 0;
       a.h = h;
       a.d = def(kind);
       a.v = this.get(kind);
@@ -123,7 +125,7 @@ export class Traffic {
     }
     return w > 10 ? (a.off > 0.5 ? w * 0.14 : w * 0.34) : w * 0.24;
   }
-  /** Where vehicle a should be, or will be after "ahead" more metres. Returns [x, z, heading]. */
+  /** Where vehicle a should be, or will be after "ahead" more metres. Returns [x, z, heading, height, slope]. */
   at(a, ahead = 0) {
     let E = a.E,
       s = a.s + ahead;
@@ -137,8 +139,17 @@ export class Traffic {
       az = n[E.a * 2 + 1],
       dx = (n[E.b * 2] - ax) / E.l,
       dz = (n[E.b * 2 + 1] - az) / E.l,
-      o = this.lane(a, E);
-    return [ax + dx * s + dz * o, az + dz * s - dx * o, Math.atan2(-dz, dx)];
+      o = this.lane(a, E),
+      // only a flyover has a height
+      ya = E.r.e ? M.ny[E.a] : 0,
+      yb = E.r.e ? M.ny[E.b] : 0;
+    return [
+      ax + dx * s + dz * o,
+      az + dz * s - dx * o,
+      Math.atan2(-dz, dx),
+      ya + ((yb - ya) * Math.max(0, s)) / E.l,
+      Math.atan2(yb - ya, E.l),
+    ];
   }
   /**
    * Chooses the next street at the corner: mostly straight on and along bigger roads, with some luck.
@@ -151,6 +162,7 @@ export class Traffic {
         !e.blk &&
         e.r.c <= 3 &&
         (e.r.w >= 5.8 || a.kind == 'rick') &&
+        !(e.r.e && a.kind == 'rick') &&
         !(a.d.L > 5 && (e.r.c > 1 || e.r.w < 7)),
     );
     if (!L.length) return M.adj[a.E.b].find(e => e.b == a.E.a) || null;
@@ -177,13 +189,14 @@ export class Traffic {
       const dx = a.x - c.x,
         dz = a.z - c.z,
         f = dx * fx + dz * fz;
-      if (f > 0 && f < 16 && Math.abs(dx * fz - dz * fx) < 3) a.way = 5;
+      if (f > 0 && f < 16 && Math.abs(dx * fz - dz * fx) < 3 && Math.abs(a.y - (c.y || 0)) < 2.5) a.way = 5;
     }
   }
   /** Moves the 3D model. */
   pose(a) {
-    a.v.position.set(a.x, 0, a.z);
+    a.v.position.set(a.x, a.y, a.z);
     a.v.rotation.y = a.h;
+    a.v.rotation.z = a.tilt;
   }
   /**
    * Moves all the traffic by dt seconds. x, z is where you are. obs is a list of things to stop for,
@@ -216,6 +229,8 @@ export class Traffic {
       let blk = null;
       // chk(o): is o in the way? Then keep a gap
       const chk = o => {
+        // what is on a flyover does not stop what is under it
+        if (Math.abs((o.y || 0) - a.y) > 2.5) return;
         const dx = o.x - a.x,
           dz = o.z - a.z,
           f = dx * fx + dz * fz;
@@ -282,7 +297,9 @@ export class Traffic {
         if (Math.abs(a.kx) + Math.abs(a.kz) < 0.05) a.kx = a.kz = a.kr = 0;
       }
       // ---- glide towards the lane. When making room, w metres further left
-      const [tx, tz, h] = this.at(a);
+      const [tx, tz, h, y, tilt] = this.at(a);
+      a.y = y;
+      a.tilt += (tilt - a.tilt) * Math.min(1, dt * 6);
       const k = Math.min(1, dt * (a.way > 0 ? 1.2 : 3.2)),
         w = a.way > 0 ? Math.min(1.3, a.E.r.w * 0.15) : 0;
       a.x += (tx - Math.sin(h) * w - a.x) * k;
@@ -340,6 +357,7 @@ export class Traffic {
       fz = -Math.sin(h.h);
     let lim = 6.5;
     for (const o of obs.concat(this.a)) {
+      if (o.y > 2.5) continue;
       const dx = o.x - h.x,
         dz = o.z - h.z,
         f = dx * fx + dz * fz,

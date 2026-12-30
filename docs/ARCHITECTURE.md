@@ -28,45 +28,45 @@ If frames are slow, the loop lowers the drawing resolution by itself and raises 
 
 ## Files
 
-| In `src`       | What it does                                                                                           |
-| -------------- | ------------------------------------------------------------------------------------------------------ |
-| `main.js`      | Start-up, graphics levels, screen effects, the frame loop                                              |
-| `geo.js`       | Loads the map. Finds roads, walls, water and routes. Converts latitude and longitude                   |
-| `env.js`       | Sky, sun, fog, rain, the mirror, and the values shared by all shaders                                  |
-| `city.js`      | Ground, road paint, kerbs, ordinary buildings, trees, lamps, wires                                     |
-| `landmarks.js` | `Kit`, `stone()`, Howrah Bridge, Victoria Memorial, Eden Gardens, the pandal, flyovers                 |
-| `historic.js`  | `raise()`, and landmarks built on their mapped outline, such as the GPO                                |
-| `textures.js`  | Every picture, drawn on a canvas at load: walls, shop signs, leaves, noise                             |
-| `vehicles.js`  | Vehicle shapes, colours and driving numbers                                                            |
-| `outer.js`     | The city along the metro and Biswa Bangla Sarani, loaded in tiles of 1 km as you come near             |
-| `newtown.js`   | Biswa Bangla Gate                                                                                      |
-| `rails.js`     | Shapes of the metro: track, tunnels, viaducts, stations, entrances, coaches                            |
-| `metro.js`     | `Metro`: the timetable, stations, riding, changing lines                                               |
-| `player.js`    | `Car` (how driving feels) and `Player` (walking and the camera)                                        |
-| `traffic.js`   | Other vehicles and the trams                                                                           |
-| `people.js`    | Bodies, clothes, walking, and the crowd                                                                |
-| `game.js`      | Rules, keys, missions, fares, saving, the screen panels, and `Pilot`, which drives a car along a route |
-| `story.js`     | Mission list, dialogue and day names                                                                   |
-| `new-game.js`  | The question before a new game replaces a saved one                                                    |
-| `ui.js`        | Places to find, the small map and the full map                                                         |
-| `audio.js`     | All sound                                                                                              |
-| `style.css`    | The look of the page and panels                                                                        |
+| In `src`       | What it does                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------- |
+| `main.js`      | Start-up, graphics levels, screen effects, the frame loop                                                     |
+| `geo.js`       | Loads the map. Finds roads, walls, water and routes. Gives flyovers a height. Converts latitude and longitude |
+| `env.js`       | Sky, sun, fog, rain, the mirror, and the values shared by all shaders                                         |
+| `city.js`      | Ground, road paint, kerbs, ordinary buildings, trees, lamps, wires                                            |
+| `landmarks.js` | `Kit`, `stone()`, Howrah Bridge, Victoria Memorial, Eden Gardens, the pandal, flyovers                        |
+| `historic.js`  | `raise()`, and landmarks built on their mapped outline, such as the GPO                                       |
+| `textures.js`  | Every picture, drawn on a canvas at load: walls, shop signs, leaves, noise                                    |
+| `vehicles.js`  | Vehicle shapes, colours and driving numbers                                                                   |
+| `outer.js`     | The city along the metro and Biswa Bangla Sarani, loaded in tiles of 1 km as you come near                    |
+| `newtown.js`   | Biswa Bangla Gate                                                                                             |
+| `rails.js`     | Shapes of the metro: track, tunnels, viaducts, stations, entrances, coaches                                   |
+| `metro.js`     | `Metro`: the timetable, stations, riding, changing lines                                                      |
+| `player.js`    | `Car` (how driving feels) and `Player` (walking and the camera)                                               |
+| `traffic.js`   | Other vehicles and the trams                                                                                  |
+| `people.js`    | Bodies, clothes, walking, and the crowd                                                                       |
+| `game.js`      | Rules, keys, missions, fares, saving, the screen panels, and `Pilot`, which drives a car along a route        |
+| `story.js`     | Mission list, dialogue and day names                                                                          |
+| `new-game.js`  | The question before a new game replaces a saved one                                                           |
+| `ui.js`        | Places to find, the small map and the full map                                                                |
+| `audio.js`     | All sound                                                                                                     |
+| `style.css`    | The look of the page and panels                                                                               |
 
-| In `tools`                                                       | What it does                                                                                                                                                      |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test.mjs`                                                       | `npm test`. Runs `walk` (keys, touch, speed, brakes), `feel` (kerbs, speed breakers), `side` (a fare and a tram ride) and `play` (an autopilot does the missions) |
-| `browser.mjs`                                                    | Shared by the other tools: finds Chrome, starts the server, opens the game                                                                                        |
-| `shot.mjs`, `sheet.sh`                                           | Save pictures, and put several on one sheet (needs ffmpeg)                                                                                                        |
-| `perf.mjs`, `ab.mjs`, `roads.mjs`, `live.mjs`                    | Measure frame time, compare two builds, list walls that stand in a road, try a built or published copy on a desktop and a phone screen                            |
-| `film.mjs`, `shots.mjs`, `score.mjs`                             | The trailer: its frames, its list of shots, its music                                                                                                             |
-| `menu.mjs`                                                       | The menu part of `npm test`: the title page, the Esc key, travelling from the map                                                                                 |
-| `ride.mjs`                                                       | The metro part of `npm test`: rides every line, changes trains, drives Biswa Bangla Sarani. `node tools/ride.mjs green` does only one                             |
-| `fetch-outer.sh`, `build-outer.mjs`, `metro-data.mjs`, `osm.mjs` | The same for the outer city: `outer.json` and the tiles in `outer`. `metro-data.mjs` holds the list of lines                                                      |
-| `fetch-osm.sh`, `stat.mjs`, `build-data.mjs`                     | Download map data, count what is in it, turn it into `city.json`                                                                                                  |
+| In `tools`                                                       | What it does                                                                                                                                                                        |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test.mjs`                                                       | `npm test`. Runs `walk` (keys, touch, speed, brakes), `feel` (kerbs, speed breakers), `fly` (flyovers), `side` (a fare and a tram ride) and `play` (an autopilot does the missions) |
+| `browser.mjs`                                                    | Shared by the other tools: finds Chrome, starts the server, opens the game                                                                                                          |
+| `shot.mjs`, `sheet.sh`                                           | Save pictures, and put several on one sheet (needs ffmpeg)                                                                                                                          |
+| `perf.mjs`, `ab.mjs`, `roads.mjs`, `live.mjs`                    | Measure frame time, compare two builds, list walls that stand in a road, try a built or published copy on a desktop and a phone screen                                              |
+| `film.mjs`, `shots.mjs`, `score.mjs`                             | The trailer: its frames, its list of shots, its music                                                                                                                               |
+| `menu.mjs`                                                       | The menu part of `npm test`: the title page, the Esc key, travelling from the map                                                                                                   |
+| `ride.mjs`                                                       | The metro part of `npm test`: rides every line, changes trains, drives Biswa Bangla Sarani. `node tools/ride.mjs green` does only one                                               |
+| `fetch-outer.sh`, `build-outer.mjs`, `metro-data.mjs`, `osm.mjs` | The same for the outer city: `outer.json` and the tiles in `outer`. `metro-data.mjs` holds the list of lines                                                                        |
+| `fetch-osm.sh`, `stat.mjs`, `build-data.mjs`                     | Download map data, count what is in it, turn it into `city.json`                                                                                                                    |
 
 ## Coordinates and units
 
-One unit is one metre. `x` grows to the east, `z` grows to the south, `y` is up. Streets are at `y = 0` and the river is at `y = -3.6`. The zero point is latitude 22.5646, longitude 88.351.
+One unit is one metre. `x` grows to the east, `z` grows to the south, `y` is up. Streets are at `y = 0`, the deck of a flyover is at up to `y = 7.4`, and the river is at `y = -3.6`. The zero point is latitude 22.5646, longitude 88.351.
 
 `fromLL(lat, lon)` returns `[x, z]`, and `toLL(x, z)` goes back. They multiply by the metres in one degree: about 102,798 for longitude here, and 110,750 for latitude. Latitude grows to the north and `z` to the south, so its sign is flipped.
 
@@ -98,6 +98,7 @@ For a road going in direction `(dx, dz)`, the heading is `Math.atan2(-dz, dx)`. 
 | `E`                           | A street section from node `a` to node `b`, `l` metres long. `blk` means blocked                                  |
 | `b` in `M.bl`                 | A building: floors `f`, style `s`, outline `p`, height `h`, centre `c`, radius `r`                                |
 | `vf`, `vl`, `yr`              | On a car: speed forward, speed sideways, turning rate                                                             |
+| `y`                           | On a car, a traffic vehicle and the player: the height of the road under it. 0 in the street, more on a flyover   |
 
 The same letter can mean something else inside a small function. Look for the nearest `const` first. `cl` clamps a number, `ang` wraps an angle and `V` makes a `Vector3`.
 
@@ -105,18 +106,18 @@ The same letter can mean something else inside a small function. Look for the ne
 
 `public/city.json` is made by a script. Do not edit it by hand. Lengths are whole numbers of decimetres, except in `b` and `o` and the widths in `elev`, and `loadMap()` turns them into metres.
 
-| Key                               | Holds                                                                                      |
-| --------------------------------- | ------------------------------------------------------------------------------------------ |
-| `o`                               | Zero latitude and longitude, then metres per degree of longitude and latitude              |
-| `b`                               | Edges of the map in metres: `x0, z0, x1, z1`                                               |
-| `nodes`                           | Street points as `x, z` pairs. After the first, each is the difference from the one before |
-| `names`                           | Street and building names. Other keys point to them by position                            |
-| `roads`                           | `class, width, name, one-way, Howrah Bridge or not`, then node numbers                     |
-| `bl`                              | Buildings: `floors, style, name`, then the outline, also as differences                    |
-| `land`, `water`, `green`, `pitch` | Areas. The first ring is the outline, the rest are holes                                   |
-| `tram`, `rail`, `elev`            | Track lines. Then flyovers: `width, name`, then points                                     |
-| `places`                          | Named places as `x, z, kind, name`. Loaded, but nothing uses them yet                      |
-| `hist`                            | Outlines of the buildings that `historic.js` models                                        |
+| Key                               | Holds                                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------- |
+| `o`                               | Zero latitude and longitude, then metres per degree of longitude and latitude               |
+| `b`                               | Edges of the map in metres: `x0, z0, x1, z1`                                                |
+| `nodes`                           | Street points as `x, z` pairs. After the first, each is the difference from the one before  |
+| `names`                           | Street and building names. Other keys point to them by position                             |
+| `roads`                           | `class, width, name, one-way, Howrah Bridge or not`, then node numbers                      |
+| `bl`                              | Buildings: `floors, style, name`, then the outline, also as differences                     |
+| `land`, `water`, `green`, `pitch` | Areas. The first ring is the outline, the rest are holes                                    |
+| `tram`, `rail`, `elev`            | Track lines. Then flyovers: `width, name`, then points. `addFlyovers()` makes roads of them |
+| `places`                          | Named places as `x, z, kind, name`. Loaded, but nothing uses them yet                       |
+| `hist`                            | Outlines of the buildings that `historic.js` models                                         |
 
 To rebuild it, run these steps from the repository. The first two download files from OpenStreetMap into `raw`, which git ignores:
 
@@ -142,6 +143,10 @@ To open a line that is unfinished today, change its entry in `tools/metro-data.m
 ## Buildings, roads and landmarks
 
 **Roads.** `ground()` in `city.js` lays flat layers: earth, grass, footpath, road, manholes, paint, tram rails. `strip()` makes a ribbon along a line, and `fillets()` rounds the street corners. The look of each layer is a piece of shader code in `GF`.
+
+**Flyovers.** The map files give a flyover only as lines. `addFlyovers()` in `geo.js` joins the lines that share a point, and gives every point a height: 0 where an end meets the street, rising over 110 m to 7.4 m. The result is a road with `e` set. It is in `M.adj`, so routes and traffic go over it, but not in `M.roads` or the road grid, so `nearRoad()` and `onRoad()` still mean the street below. `flyovers()` in `landmarks.js` draws the deck, the barriers, the solid foot of each ramp and the pillars.
+
+Everything else is flat, so height is one number: `y`, the height of the road under a car or a person. `deckY(x, z, y)` gives it. A car at the foot of a ramp steps up on to the deck; a car in the street under a high deck stays down, because the deck is more than a step above it. Walls have a height too. `collide(p, radius, y)` and `ray()` skip a wall when `y` is not between its `lo` and `hi`: a barrier stops only what is on its deck, and a pillar or a low roof only what is in the street. `M.wall()` sets `hi` by itself for anything built under a high deck. If you compare the places of two vehicles, compare `y` as well, or the one on the flyover will stop for the one below.
 
 **Ordinary buildings.** `buildingGeo()` lifts each outline into walls and a flat roof. A floor is 3.3 m. Buildings are joined into tiles of 460 m. The style number, 0 to 7, picks a wall picture from the list `F` in `textures.js`. `detail()` adds shop signs, balconies and water tanks only near the camera.
 
@@ -274,6 +279,7 @@ K.renderer.info.render; // how much the last frame drew
 - **Each patched material needs its own key.** The last argument of `patch()` names the shader. Two different shaders with one key will share the first one.
 - **Ground layers share one height.** They do not hide each other by depth. In `ground()`, later calls to `add()` are on top, are drawn first, and claim their pixels with the stencil. Put a new layer in the right place in that list. Do not lift it or change its `renderOrder`.
 - **The city is frozen.** `still()` makes a group that never rechecks positions. If you move an object in it, call `updateMatrixWorld(true)` on that object. Put moving things in `scene`.
+- **A flyover has no layers.** The map does not say which of two flyovers is above the other, so all decks are 7.4 m high, and where one ramp rises under another deck it passes through it. `nearRoad()` never returns a flyover: use `nearDeck()` for something that is up there.
 - **Some positions are typed in.** The bridge, Victoria Memorial, the boats and the test for "near the river" use fixed metres. Changing the zero point breaks them.
 - **Missions can get stuck.** Giving up works during `go()` and `until()`, but does nothing during `talk()`, `sleep()` and `fade()`. If a mission method crashes, the mission stays open, so read the console and reload.
 - **`historic.js` and `landmarks.js` import each other.** Use what they share inside functions, not at the top of the file.

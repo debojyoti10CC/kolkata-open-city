@@ -13,7 +13,7 @@
 // U = shared shader values, n = night from 0 to 1. In loops a, b, s run over -1 and 1 for the two sides.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { M, BR, fromLL, inWater, inside, nearRoad } from './geo.js';
+import { M, BR, fromLL, inWater, inside, nearRoad, deckAt, segDist, FOOT as FILL } from './geo.js';
 import { U } from './env.js';
 import { patch } from './city.js';
 import { cv, tex } from './textures.js';
@@ -1326,98 +1326,219 @@ function pandal(scene) {
   scene.add(bm);
   L.gates = bm;
 }
-/** Flyovers from the map: decks with ramps, side walls and pillars. */
-export function flyovers(scene, list = M.elev) {
+/**
+ * Flyovers, from the decks that geo.js worked out (M.decks): a thin deck with tarmac, crash barriers and a
+ * centre line, a solid foot under the low part of each ramp, and pillars under the rest. A deck is straight
+ * between its points, and the top of the tarmac is exactly the height that deckY() gives, so cars sit on it.
+ * Also adds the walls: the barriers stop what is on the deck, the foot and the pillars what is in the street.
+ */
+export function flyovers(scene, decks = M.decks) {
+  if (!decks?.length) return;
   const con = stone(0xb3aea3, { g: 0.6 }),
-    K = new Kit();
-  // how many flyover pieces meet at each end point; a piece that ends alone comes down to the street
-  const ends = new Map(),
-    key = p => p.map(v => v.toFixed(1)).join();
-  for (const e of list)
-    for (const i of [0, e.p.length - 2]) {
-      const k = key([e.p[i], e.p[i + 1]]);
-      ends.set(k, (ends.get(k) || 0) + 1);
-    }
-  for (const e of list) {
-    // the Setu is modelled above
-    if (/setu|Hooghly/i.test(e.n)) continue;
-    const p = [];
-    for (let i = 0; i < e.p.length; i += 2) p.push([e.p[i], e.p[i + 1]]);
-    // s: metres from the start to each point, L0: whole length
-    let L0 = 0;
-    const s = [0];
-    for (let i = 1; i < p.length; i++)
-      s.push((L0 += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])));
-    if (L0 < 70 || p[0][0] < -1500) continue;
-    const a = ends.get(key(p[0])) < 2,
-      b = ends.get(key(p.at(-1))) < 2;
-    // deck height at q metres from the start: 7.4 m, with ramps of 110 m
-    const h = q => {
-      let y = 7.4;
-      if (a) y = Math.min(y, 7.4 * THREE.MathUtils.smoothstep(q, 0, 110));
-      if (b) y = Math.min(y, 7.4 * THREE.MathUtils.smoothstep(L0 - q, 0, 110));
-      return y;
-    };
-    for (let i = 1; i < p.length; i++) {
-      const l = s[i] - s[i - 1],
-        n = Math.max(1, Math.ceil(l / 14));
-      for (let k = 0; k < n; k++) {
-        const u = k / n,
-          v = (k + 1) / n,
-          A = V(
-            p[i - 1][0] + (p[i][0] - p[i - 1][0]) * u,
-            h(s[i - 1] + l * u) - 0.5,
-            p[i - 1][1] + (p[i][1] - p[i - 1][1]) * u,
-          ),
-          B = V(
-            p[i - 1][0] + (p[i][0] - p[i - 1][0]) * v,
-            h(s[i - 1] + l * v) - 0.5,
-            p[i - 1][1] + (p[i][1] - p[i - 1][1]) * v,
-          );
-        const w = Math.min(e.w, 10),
-          d = B.clone().sub(A).normalize(),
-          nx = (-d.z * w) / 2,
-          nz = (d.x * w) / 2;
-        K.bar(con, A, B.clone().addScaledVector(d, 0.3), w, 1);
-        for (const t of [-1, 1]) {
-          const o = V(nx * t, 0.9, nz * t);
-          K.bar(con, A.clone().add(o), B.clone().add(o), 0.25, 0.9);
-        }
-        // low ramps stop cars at the side; high decks stand on pillars, or on a frame if there is a road below
-        if (A.y < 4.6)
-          for (const t of [-1, 1]) M.wall(A.x + nx * t, A.z + nz * t, B.x + nx * t, B.z + nz * t);
-        else if (k % 2 == 0 && A.y > 5.5) {
-          const q = nearRoad(A.x, A.z, 2, 12),
-            on = q && q.d < q.r.w / 2 + 1.4,
-            o = on ? q.r.w / 2 + 1 : 0,
-            legs = on
-              ? [
-                  [q.x + q.hz * o, q.z - q.hx * o],
-                  [q.x - q.hz * o, q.z + q.hx * o],
-                ]
-              : [[A.x, A.z]];
-          if (
-            on &&
-            legs.some(([x, z]) => {
-              const n = nearRoad(x, z, 2, 12);
-              return n && n.d < n.r.w / 2 + 0.3;
-            })
-          )
-            continue;
-          if (on)
-            K.bar(con, V(legs[0][0], A.y - 1, legs[0][1]), V(legs[1][0], A.y - 1, legs[1][1]), 1.2, 1.1);
-          for (const [x, z] of legs) {
-            K.cyl(con, x, 0, z, on ? 0.55 : 0.8, on ? 0.55 : 0.8, A.y - 0.4, 12);
-            if (!on) K.box(con, A.x, A.y - 1.4, A.z, 1.4, 1, w * 0.7, Math.atan2(-d.z, d.x));
-            const e = on ? 0.45 : 0.7;
-            M.wall(x - e, z, x + e, z);
-            M.wall(x, z - e, x, z + e);
-          }
-        }
-      }
+    tar = stone(0x5a5a60, { g: 0.82, r: 0.95 }),
+    white = stone(0xe6e2d6, { g: 0.85 }),
+    K = new Kit(),
+    // flat faces by material: nine numbers for each triangle
+    tri = new Map(),
+    n = V(0, 0, 0),
+    e = V(0, 0, 0);
+  /** A flat face with the corners a, b, c2, d in order round it. It faces the way `to` points. */
+  const face = (m, a, b, c2, d, to) => {
+    n.subVectors(b, a).cross(e.subVectors(d, a));
+    if (n.lengthSq() < 1e-9) n.subVectors(c2, b).cross(e.subVectors(d, b));
+    const q = n.dot(to) < 0 ? [a, d, c2, b] : [a, b, c2, d],
+      t = tri.get(m) || tri.set(m, []).get(m);
+    for (const i of [0, 1, 2, 0, 2, 3]) t.push(q[i].x, q[i].y, q[i].z);
+  };
+  const up = V(0, 1, 0),
+    down = V(0, -1, 0);
+  // ---- which decks end at each corner, to make them meet without a gap. v points away from the corner
+  const ends = new Map();
+  for (const D of decks) {
+    const p = D.p;
+    for (const [q, o] of [
+      [p[0], p[1]],
+      [p.at(-1), p.at(-2)],
+    ]) {
+      const l = Math.hypot(o.x - q.x, o.z - q.z) || 1;
+      (ends.get(q.id) || ends.set(q.id, []).get(q.id)).push({ D, v: [(o.x - q.x) / l, (o.z - q.z) / l] });
     }
   }
-  if (K.g.size) K.build(scene);
+  for (const D of decks) {
+    const p = D.p,
+      r = D.r,
+      hw = r.w / 2,
+      // inner side of the barrier, in metres from the middle
+      hi = hw - 0.3;
+    // ---- the cut across the deck at each point: dx, dz the way it runs there, k widens it in a bend
+    const cut = p.map((q, i) => {
+      const dir = (a, b) => {
+        const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        return [(b.x - a.x) / l, (b.z - a.z) / l];
+      };
+      let a = i ? dir(p[i - 1], q) : null,
+        b = i < p.length - 1 ? dir(q, p[i + 1]) : null;
+      // at an end, carry on into the one other deck that meets it here
+      const E = ends.get(q.id);
+      if ((!a || !b) && E.length == 2) {
+        const o = E.find(x => x.D !== D);
+        if (o && !a && -o.v[0] * b[0] - o.v[1] * b[1] > 0.3) a = [-o.v[0], -o.v[1]];
+        if (o && !b && o.v[0] * a[0] + o.v[1] * a[1] > 0.3) b = o.v;
+      }
+      a ||= b;
+      b ||= a;
+      const l = Math.hypot(a[0] + b[0], a[1] + b[1]) || 1,
+        dx = (a[0] + b[0]) / l,
+        dz = (a[1] + b[1]) / l;
+      return { dx, dz, k: 1 / Math.max(0.6, dx * a[0] + dz * a[1]), bot: q.y < FILL ? -0.3 : q.y - 0.9 };
+    });
+    /** The point u metres left of the middle of the deck at its point i, at the height y. */
+    const P = (i, u, y) => V(p[i].x + cut[i].dz * u * cut[i].k, y, p[i].z - cut[i].dx * u * cut[i].k);
+    /** Does another deck, at about this height, cover the place u metres left of the middle between points i - 1 and i? */
+    const shared = (i, u) => {
+      const a = P(i - 1, u, 0),
+        b = P(i, u, 0),
+        y = (p[i - 1].y + p[i].y) / 2;
+      for (const t of [0.5, 0.15, 0.85]) {
+        const x = a.x + (b.x - a.x) * t,
+          z = a.z + (b.z - a.z) * t;
+        for (const s of M.fg.near(x, z, 1, []))
+          if (
+            s.r !== r &&
+            Math.abs((s.ya + s.yb) / 2 - y) < 1.5 &&
+            segDist(x, z, s.ax, s.az, s.bx, s.bz) < s.r.w / 2 - 0.45
+          )
+            return true;
+      }
+      return false;
+    };
+    // pier: metres since the last pillar. run: metres from the start of the deck
+    let pier = 1e9,
+      run = 0;
+    for (let i = 1; i < p.length; i++) {
+      const a = p[i - 1],
+        b = p[i],
+        ca = cut[i - 1],
+        cb = cut[i],
+        l = Math.hypot(b.x - a.x, b.z - a.z);
+      if (l < 0.05) continue;
+      // the first metres of a ramp are a kerb high: no barrier there, so that the street can join
+      const low = Math.max(a.y, b.y) < 0.3;
+      // ---- tarmac, the underside, and a dash of the centre line
+      face(tar, P(i - 1, hw, a.y), P(i - 1, -hw, a.y), P(i, -hw, b.y), P(i, hw, b.y), up);
+      if (ca.bot > -0.3 || cb.bot > -0.3)
+        face(con, P(i - 1, hw, ca.bot), P(i - 1, -hw, ca.bot), P(i, -hw, cb.bot), P(i, hw, cb.bot), down);
+      // the centre line: 5 m of paint in every 12 m, however long the pieces are
+      if (r.w > 7 || !r.o) {
+        const at = (t, u) =>
+          P(i - 1, u, a.y + (b.y - a.y) * t + 0.015).lerp(P(i, u, b.y + (a.y - b.y) * (1 - t) + 0.015), t);
+        for (let k = Math.floor(run / 12); k * 12 < run + l; k++) {
+          const t0 = (Math.max(run, k * 12 + 1.5) - run) / l,
+            t1 = (Math.min(run + l, k * 12 + 6.5) - run) / l;
+          if (t1 - t0 > 0.02) face(white, at(t0, 0.07), at(t0, -0.07), at(t1, -0.07), at(t1, 0.07), up);
+        }
+      }
+      run += l;
+      for (const t of [-1, 1]) {
+        // side: the way out from the middle of the deck on this side
+        const side = V(cb.dz * t, 0, -cb.dx * t),
+          bar = !low && !shared(i, t * hi),
+          top = bar ? 0.85 : 0;
+        // ---- the outside, in one piece from the foot or the underside to the top of the barrier
+        face(
+          con,
+          P(i - 1, t * hw, ca.bot),
+          P(i - 1, t * hw, a.y + top),
+          P(i, t * hw, b.y + top),
+          P(i, t * hw, cb.bot),
+          side,
+        );
+        if (!bar) continue;
+        face(
+          con,
+          P(i - 1, t * hi, a.y),
+          P(i - 1, t * hi, a.y + top),
+          P(i, t * hi, b.y + top),
+          P(i, t * hi, b.y),
+          side.clone().negate(),
+        );
+        face(
+          con,
+          P(i - 1, t * hi, a.y + top),
+          P(i - 1, t * hw, a.y + top),
+          P(i, t * hw, b.y + top),
+          P(i, t * hi, b.y + top),
+          up,
+        );
+        // the barrier is solid for what is on the deck, and the foot of a ramp for everything
+        const A = P(i - 1, t * hi, 0),
+          B = P(i, t * hi, 0),
+          w = M.wall(A.x, A.z, B.x, B.z);
+        // it does not reach up to another deck that crosses above this one
+        w.hi = Math.max(a.y, b.y) + 2.2;
+        if (Math.min(a.y, b.y) >= FILL) w.lo = Math.min(a.y, b.y) - 1.3;
+      }
+      // ---- where the foot ends, nothing in the street may drive in under the ramp
+      if (a.y < FILL != b.y < FILL) {
+        const j = a.y < FILL ? i : i - 1,
+          A = P(j, hw, 0),
+          B = P(j, -hw, 0);
+        M.wall(A.x, A.z, B.x, B.z).hi = p[j].y - 1.2;
+      }
+      // ---- pillars every 24 m or so: one under the middle, or a frame if a street runs below
+      pier += l;
+      if (pier < 24 || b.y < FILL + 0.4 || i == p.length - 1) continue;
+      const q = nearRoad(b.x, b.z, 2, 12),
+        on = q && q.d < q.r.w / 2 + 1.4,
+        o = on ? q.r.w / 2 + 1 : 0,
+        legs = on
+          ? [
+              [q.x + q.hz * o, q.z - q.hx * o],
+              [q.x - q.hz * o, q.z + q.hx * o],
+            ]
+          : [[b.x, b.z]];
+      // not in a street, and not through a lower deck
+      if (
+        legs.some(([x, z]) => {
+          const s = nearRoad(x, z, 2, 12);
+          return (on && s && s.d < s.r.w / 2 + 0.3) || deckAt(x, z, b.y - 2, 0);
+        })
+      )
+        continue;
+      pier = 0;
+      const y = b.y - 0.9;
+      if (on) K.bar(con, V(legs[0][0], y - 0.55, legs[0][1]), V(legs[1][0], y - 0.55, legs[1][1]), 1.2, 1.1);
+      else K.box(con, b.x, y - 1, b.z, 1.5, 1, r.w * 0.72, Math.atan2(-cb.dz, cb.dx));
+      for (const [x, z] of legs) {
+        const rad = on ? 0.55 : 0.8,
+          h = on ? 0.45 : 0.7;
+        K.cyl(con, x, -0.3, z, rad, rad, y - 0.5, 12);
+        M.wall(x - h, z, x + h, z).hi = y;
+        M.wall(x, z - h, x, z + h).hi = y;
+      }
+    }
+    // ---- an end in the air that nothing else carries on from: close it
+    for (const i of [0, p.length - 1])
+      if (p[i].y > 0.5 && ends.get(p[i].id).length == 1) {
+        const j = i ? i - 1 : 1;
+        face(
+          con,
+          P(i, hw, cut[i].bot),
+          P(i, hw, p[i].y),
+          P(i, -hw, p[i].y),
+          P(i, -hw, cut[i].bot),
+          V(p[i].x - p[j].x, 0, p[i].z - p[j].z),
+        );
+      }
+  }
+  for (const [m, t] of tri) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(t, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((t.length / 3) * 2), 2));
+    g.computeVertexNormals();
+    K.add(m, g);
+  }
+  K.build(scene);
 }
 /** Makes all landmarks. Call once, after loadMap() and before buildCity(). */
 export function buildLandmarks(scene) {

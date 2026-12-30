@@ -43,7 +43,7 @@ There are no keys, accounts or downloads to set up. The map is already in the re
 
 4. Open a pull request. Add a screenshot if it changes how something looks.
 
-`npm test` opens the game in a hidden Chrome. It checks the controls, the menus, the driving, a taxi fare, a tram ride, every metro line and all six missions. To run one part, name it: `npm test -- walk`, or `feel`, `rides`, `metro`, `missions`, `menu`. If it cannot find your browser, set `CHROME` to the browser's path.
+`npm test` opens the game in a hidden Chrome. It checks the controls, the menus, the driving, the flyovers, a taxi fare, a tram ride, every metro line and all six missions. To run one part, name it: `npm test -- walk`, or `feel`, `flyover`, `rides`, `metro`, `missions`, `menu`. If it cannot find your browser, set `CHROME` to the browser's path.
 
 The same checks run on every pull request.
 

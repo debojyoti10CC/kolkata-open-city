@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { U } from './env.js';
-import { M, nearRoad } from './geo.js';
+import { M, nearRoad, inFoot } from './geo.js';
 import { walkW } from './city.js';
 // Each corner of a body carries two numbers (attribute zb).
 //   zone, which picks the colour: 0 skin, 1 top, 2 bottom, 3 hair, 4 white, 5 dark, 6 red, 7 darker skin
@@ -632,6 +632,11 @@ export class Crowd {
       p.fz = 0;
       p.idle = Math.random() < 0.22;
       this.place(p);
+      // not inside the ramp of a flyover
+      if (inFoot(p.x, p.z)) {
+        this.p.remove(p);
+        continue;
+      }
       this.w.push(p);
       return;
     }
@@ -698,7 +703,7 @@ export class Crowd {
         // at the corner: pick another street, or turn round
         if (p.t < 0 || p.t > p.e.l) {
           const n = p.t < 0 ? p.e.a : p.e.b,
-            o = M.adj[n].filter(E => E.r.c <= 4),
+            o = M.adj[n].filter(E => E.r.c <= 4 && !E.r.e),
             E = o[(Math.random() * o.length) | 0];
           if (!E || (o.length < 2 && Math.random() < 0.5)) {
             p.dir *= -1;
@@ -712,6 +717,25 @@ export class Crowd {
         }
       }
       this.place(p, dt);
+      // the footpath runs into the ramp of a flyover: turn round. Whoever is still inside after that goes
+      p.turn = Math.max(0, (p.turn || 0) - dt);
+      if (inFoot(p.x, p.z)) {
+        let out = false;
+        if (!p.turn && !p.idle) {
+          p.turn = 3;
+          p.dir *= -1;
+          for (let k = 0; k < 12 && !out; k++) {
+            p.t = Math.max(0, Math.min(p.e.l, p.t + 0.4 * p.dir));
+            this.place(p);
+            out = !inFoot(p.x, p.z);
+          }
+        }
+        if (!out) {
+          this.p.remove(p);
+          this.w.splice(i, 1);
+          continue;
+        }
+      }
       p.x += p.fx;
       p.z += p.fz;
       p.fx *= 0.0;
