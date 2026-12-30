@@ -24,10 +24,23 @@ const r = await p.evaluate(async () => {
     M.fg
       .near(x, z, 0.5, [])
       .some(s => s.r !== r && G.segDist(x, z, s.ax, s.az, s.bx, s.bz) < s.r.w / 2 + 0.1);
+  // the outer city and the pillars of the metro come a little later, and they must keep off the decks as well
+  for (let i = 0; i < 300 && !(M.decks2 && g.metro.on); i++) await new Promise(r => setTimeout(r, 100));
+  o.outer = M.decks2?.length || 0;
+  o.metro = g.metro.on;
+  // atEnd(x, z): is x, z at the end of the city? Its walls follow the edges of squares of 40 m, see tools/build-outer.mjs
+  const atEnd = (x, z) =>
+    M.wg
+      .near(x, z, 1, [])
+      .some(
+        w =>
+          [w.ax, w.az, w.bx, w.bz].every(v => Math.abs(v / 40 - Math.round(v / 40)) < 1e-4) &&
+          G.segDist(x, z, w.ax, w.az, w.bx, w.bz) < 1,
+      );
   // ---- slide a car-sized circle along the lanes and the middle of every deck: only the edge of the map may stop it
   let km = 0;
   o.blocked = [];
-  for (const D of M.decks) {
+  for (const D of [...M.decks, ...(M.decks2 || [])]) {
     const q = D.p;
     for (let i = 1; i < q.length; i++) {
       const a = q[i - 1],
@@ -41,7 +54,7 @@ const r = await p.evaluate(async () => {
             z = a.z + ((b.z - a.z) * s) / l - ((b.x - a.x) / l) * D.r.w * side,
             y = a.y + ((b.y - a.y) * s) / l,
             c = { x, z };
-          if (x < M.b[0] + 3 || x > M.b[2] - 3 || z < M.b[1] + 3 || z > M.b[3] - 3) continue;
+          if (x < M.zone[0] + 3 || x > M.zone[2] - 3 || atEnd(x, z)) continue;
           if (G.collide(c, 0.9, y) && Math.hypot(c.x - x, c.z - z) > 0.25)
             o.blocked.push([D.r.n, Math.round(x), Math.round(z), +y.toFixed(1)].join(' '));
           else if (Math.abs(G.deckY(x, z, y) - y) > 0.25 && !two(x, z, D.r))
@@ -198,6 +211,7 @@ const r = await p.evaluate(async () => {
   return o;
 });
 const checks = {
+  'the outer city and the metro are there': r.outer > 0 && r.metro,
   'nothing stands on a deck': !r.blocked.length,
   'the taxi climbs the flyover going north': r.north.top > 7.3 && r.north.left <= 12,
   'and comes down at the far end': r.north.end == 0,

@@ -9,7 +9,7 @@
 // Trains keep left: those that go up the line run at a = +off(l, s), those that come back at -off(l, s).
 // Coaches and entrances use the same numbers around their own middle, with s along x (Shape without a line).
 import * as THREE from 'three';
-import { M, nearRoad, onRoad, inWater, hash } from './geo.js';
+import { M, nearRoad, onRoad, overDeck, segDist, inWater, hash } from './geo.js';
 import { patch } from './city.js';
 import { stone } from './landmarks.js';
 import { cv, tex } from './textures.js';
@@ -541,15 +541,35 @@ function viaduct(S, l, s, e, m, y, i, W, neg) {
     S.beam('con', f[0][0], f[0][1], f[1][0], f[1][1], 1.7, top - 1.3, top, '#fff');
   }
 }
-/** The feet of the pier at s, each [x, z, radius]: one, or two beside a road, or none if there is no room. */
+/**
+ * The feet of the pier at s, each [x, z, radius]: one, or two beside a road or the ramp of a flyover, or none if
+ * there is no room.
+ */
 function feet(l, s) {
-  const p = at(l, s),
-    { x, z } = p;
-  if (!onRoad(x, z, null, 1.2)) return [[x, z, 0.95]];
-  const r = nearRoad(x, z, 5, 16),
-    o = r.r.w / 2 + 1.3,
-    legs = [-1, 1].map(k => [r.x + r.hz * o * k, r.z - r.hx * o * k, 0.75]);
-  return legs.some(q => onRoad(q[0], q[1], null, 0.8)) ? [] : legs;
+  const { x, z } = at(l, s),
+    free = (q, m) => !onRoad(q[0], q[1], null, m) && !overDeck(q[0], q[1], m),
+    // two legs, one on each side of a road w wide that passes px, pz in the direction hx, hz
+    pair = (px, pz, hx, hz, w) => {
+      const o = w / 2 + 1.3,
+        legs = [-1, 1].map(k => [px + hz * o * k, pz - hx * o * k, 0.75]);
+      return legs.every(q => free(q, 0.8)) && legs;
+    };
+  if (free([x, z], 1.2)) return [[x, z, 0.95]];
+  if (onRoad(x, z, null, 1.2)) {
+    const r = nearRoad(x, z, 5, 16);
+    return pair(r.x, r.z, r.hx, r.hz, r.r.w) || [];
+  }
+  // ---- only a flyover is in the way: stand astride the nearest piece of it
+  let d = null,
+    bd = 1e9;
+  for (const e of M.fg.near(x, z, 3, [])) {
+    const q = segDist(x, z, e.ax, e.az, e.bx, e.bz) - e.r.w / 2;
+    if (q < bd) [bd, d] = [q, e];
+  }
+  const hx = (d.bx - d.ax) / d.l,
+    hz = (d.bz - d.az) / d.l,
+    t = (x - d.ax) * hx + (z - d.az) * hz;
+  return pair(d.ax + hx * t, d.az + hz * t, hx, hz, d.r.w) || [];
 }
 /** The feet of all piers of line l, as in feet(). */
 export function piers(l) {
