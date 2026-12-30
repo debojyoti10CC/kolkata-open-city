@@ -31,6 +31,8 @@ export const tex = (c, o = {}) => {
   t.anisotropy = 8;
   return t;
 };
+/** Numbers behind the noise image, for surface.js: d = rgba bytes, S = pixels per side. */
+export const noiseData = { d: null, S: 512 };
 /** Tileable fbm noise, S by S pixels: four different fields in rgba. */
 export function noiseTex(S = 512) {
   const d = new Uint8Array(S * S * 4);
@@ -87,6 +89,7 @@ export function noiseTex(S = 512) {
     d[i * 4 + 2] = C[i] * 255;
     d[i * 4 + 3] = D[i] * 255;
   }
+  noiseData.d = d;
   const t = new THREE.DataTexture(d, S, S);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
@@ -508,7 +511,9 @@ function shop(t, c, k) {
 export function facades() {
   const n = F.length,
     A = new Uint8Array(S * S * 4 * n),
-    B = new Uint8Array(S * S * 4 * n);
+    B = new Uint8Array(S * S * 4 * n),
+    // red: occlusion in corners and behind frames, green: metalness
+    O = new Uint8Array(S * S * 2 * n);
   F.forEach((f, l) => {
     // each tile has its own seed, so changing one does not change the others
     sd = 100 + l * 37;
@@ -535,10 +540,16 @@ export function facades() {
         B[o + 1] = Math.max(0, Math.min(255, 128 + ny));
         B[o + 2] = m[i + 2];
         B[o + 3] = m[i + 1];
+        let s = 0;
+        for (const d of [5, 14]) s += X(-d) + X(d) + Y(-d) + Y(d);
+        O[o / 2] = 255 * Math.max(0.35, 1 - Math.max(0, s / 8 - h[i]) * 0.011);
+        // dark smooth parts that are not glass are ironwork
+        O[o / 2 + 1] = m[i] < 90 && a[i] + a[i + 1] + a[i + 2] < 190 && m[i + 2] < 150 ? 190 : 0;
       }
   });
-  const mk = (d, srgb) => {
+  const mk = (d, srgb, two) => {
     const t = new THREE.DataArrayTexture(d, S, S, n);
+    if (two) t.format = THREE.RGFormat;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = THREE.LinearFilter;
     t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -548,7 +559,7 @@ export function facades() {
     t.needsUpdate = true;
     return t;
   };
-  return [mk(A, true), mk(B)];
+  return [mk(A, true), mk(B), mk(O, false, true)];
 }
 // ---------- shop signs: 4 x 16 atlas
 /** Shop signs: [name in Bengali, small line in English]. */

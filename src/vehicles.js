@@ -6,7 +6,7 @@
 //
 // Every vehicle points along +x, with y up. Its origin is on the ground in the middle.
 //
-// Fields of a kind: parts [[geometry, material]..] with the painted body first, wheels [front axle x,
+// Fields of a kind: parts [[geometry, material]..] with the painted body first, to which trim.js adds what only shows close by, wheels [front axle x,
 // rear axle x, wheel radius, metres from the middle to each side, tyre width], L, W, H size in metres,
 // max top speed in m/s, acc acceleration in m/s2, grip how fast it stops sliding sideways,
 // steer largest steering angle in radians, tint body colours to choose from, trike one front wheel.
@@ -17,6 +17,8 @@ import { cv, tex } from './textures.js';
 import { U } from './env.js';
 import { patch } from './city.js';
 import { durga } from './landmarks.js';
+import { trim } from './trim.js';
+import { S as SF, surf, surfA } from './surface.js';
 // v is -1..1 round a circle; n = 2 keeps the circle, larger n makes it squarer
 const sg = (v, n) => Math.sign(v) * Math.pow(Math.abs(v), 2 / n);
 /**
@@ -71,7 +73,7 @@ function artMat(o) {
   const s = tex(o.side.a, { clamp: 1 }),
     sb = tex(o.side.b, { clamp: 1 }),
     e = tex(o.ends, { clamp: 1 });
-  return patch(
+  patch(
     m,
     q => {
       Object.assign(q.uniforms, {
@@ -132,35 +134,84 @@ function artMat(o) {
     },
     'art' + (o.inner || 0),
   );
+  // dust and fine scratches on the paint, none on the glass
+  return surf(m, SF.coat, { own: 1, k: '1.-gl' });
 }
 /** One wheel: tyre, rim and hub caps in a single geometry. r: radius, w: tyre width, metres. */
 const wheel = (r, w, hub = '#c9c9c4') => {
   const a = new THREE.TorusGeometry(r * 0.78, r * 0.24, 8, 20).scale(1, 1, w / (r * 0.48)),
     b = new THREE.CylinderGeometry(r * 0.62, r * 0.62, w * 0.7, 20).rotateX(1.571),
     c = new THREE.SphereGeometry(r * 0.3, 8, 5).scale(1, 1, 0.5);
-  // paints a whole geometry in one colour
-  const col = (g, h) => {
+  // paints a whole geometry in one colour. s: what it is made of
+  const col = (g, h, s) => {
     g = g.index ? g.toNonIndexed() : g;
     g.deleteAttribute('uv');
     const k = new THREE.Color(h),
       n = g.attributes.position.count,
-      q = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) q.set([k.r, k.g, k.b], i * 3);
-    g.setAttribute('color', new THREE.BufferAttribute(q, 3));
+      q = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) q.set([k.r, k.g, k.b, surfA(s)], i * 4);
+    g.setAttribute('color', new THREE.BufferAttribute(q, 4));
     return g;
   };
-  const out = [col(a, '#17171a'), col(b, '#55565a')];
+  const out = [col(a, '#17171a', SF.rubber), col(b, '#55565a', SF.metal)];
   for (const s of [-1, 1])
     out.push(
-      col(c.clone().translate(0, 0, s * w * 0.34), hub),
-      col(new THREE.TorusGeometry(r * 0.5, 0.018, 4, 14).translate(0, 0, s * w * 0.37), hub),
+      col(c.clone().translate(0, 0, s * w * 0.34), hub, SF.metal),
+      col(new THREE.TorusGeometry(r * 0.5, 0.018, 4, 14).translate(0, 0, s * w * 0.37), hub, SF.metal),
     );
+  // tread, wheel nuts and the valve
+  for (let i = 0; i < 24; i++)
+    for (const s of [-1, 1])
+      out.push(
+        col(
+          new THREE.BoxGeometry(r * 0.11, r * 0.05, w * 0.4)
+            .rotateY(s * 0.35)
+            .translate(0, r * 1.0, s * w * 0.22)
+            .rotateZ(((i + (s > 0 ? 0.5 : 0)) / 24) * 6.283),
+          '#0f0f11',
+          SF.rubber,
+        ),
+      );
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 5; i++)
+      out.push(
+        col(
+          new THREE.CylinderGeometry(r * 0.045, r * 0.045, 0.03, 6)
+            .rotateX(1.571)
+            .translate(r * 0.38, 0, s * w * 0.37)
+            .rotateZ(i * 1.2566),
+          '#8c8f92',
+          SF.metal,
+        ),
+      );
+    out.push(
+      col(
+        new THREE.BoxGeometry(0.012, 0.05, 0.012).translate(0, r * 0.56, s * w * 0.4),
+        '#0f0f11',
+        SF.rubber,
+      ),
+    );
+  }
   return mergeGeometries(out);
 };
-const wm = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 }),
-  chrome = new THREE.MeshStandardMaterial({ color: 0xd8dadb, metalness: 1, roughness: 0.16 }),
-  blk = new THREE.MeshStandardMaterial({ color: 0x141417, roughness: 0.7 }),
-  wood = new THREE.MeshStandardMaterial({ color: 0x6e4526, roughness: 0.75 });
+const wm = surf(
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.15 }),
+    'color',
+    { own: 1, abs: 1, metal: 1 },
+  ),
+  chrome = surf(
+    new THREE.MeshStandardMaterial({ color: 0xd8dadb, metalness: 1, roughness: 0.16 }),
+    SF.metal,
+    { own: 1, a: 0.6, r: 0.5 },
+  ),
+  blk = surf(new THREE.MeshStandardMaterial({ color: 0x141417, roughness: 0.7 }), SF.rubber, { own: 1 }),
+  wood = surf(new THREE.MeshStandardMaterial({ color: 0x6e4526, roughness: 0.75 }), SF.wood, { own: 1 }),
+  // the small parts from trim.js
+  tm = surf(
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.35 }),
+    'color',
+    { own: 1, abs: 1, metal: 1 },
+  );
 /** Lamp materials shared by all vehicles: headlamps, tail lamps and roof signs. */
 export const headM = new THREE.MeshStandardMaterial({
     color: 0xfff8e4,
@@ -862,11 +913,20 @@ const DEF = {
       }
     }
     const h = new THREE.CylinderGeometry(0.62, 0.62, 0.9, 16, 1, true, 2.6, 2.2).rotateX(1.571);
-    const red = new THREE.MeshStandardMaterial({ color: 0x8d1f1a, roughness: 0.7, side: 2 });
+    const red = surf(
+      new THREE.MeshStandardMaterial({ color: 0x8d1f1a, roughness: 0.7, side: 2 }),
+      SF.rubber,
+      { own: 1 },
+    );
     return {
       parts: [
         [mergeGeometries(w), wood],
-        [at(h, -0.15, 1.4, 0), new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.8, side: 2 })],
+        [
+          at(h, -0.15, 1.4, 0),
+          surf(new THREE.MeshStandardMaterial({ color: 0x1b1b1f, roughness: 0.8, side: 2 }), SF.cloth, {
+            own: 1,
+          }),
+        ],
         [at(new THREE.BoxGeometry(0.6, 0.12, 0.72), -0.22, 0.96, 0), red],
       ],
       wheels: null,
@@ -954,6 +1014,13 @@ export function makeVehicle(kind, i = 0) {
     m.position.set(-1.4, 4.05, 0);
     b.add(m);
   }
+  // small parts, only shown close by
+  const tg = trim(kind, d);
+  if (tg) {
+    G.trim = new THREE.Mesh(tg, tm);
+    G.trim.receiveShadow = true;
+    b.add(G.trim);
+  }
   return G;
 }
 /** Beyond a few car lengths, everything but the painted body becomes one simple mesh. This makes it, once per kind. */
@@ -1012,6 +1079,7 @@ export function lod(v, dist, night) {
   if (v.lodk === key) return;
   v.lodk = key;
   v.isFar = far;
+  if (v.trim) v.trim.visible = !far;
   if (!v.d.wheels || !v.w) return;
   if (far && !v.farM) {
     v.farM = new THREE.Mesh(farGeo(v.kind, v.d), wm);
@@ -1046,8 +1114,8 @@ export function spin(v, dist, steer = 0) {
 export function vehLights() {
   const n = U.night.value,
     w = Math.max(n, U.rain.value * 0.6);
-  headM.emissiveIntensity = 0.12 + w * 9;
-  tailM.emissiveIntensity = 0.15 + w * 4;
+  headM.emissiveIntensity = 0.12 + w * 16;
+  tailM.emissiveIntensity = 0.15 + w * 7;
   signM.emissiveIntensity = 0.1 + n * 4;
 }
 export { durga };

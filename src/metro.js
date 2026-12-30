@@ -337,6 +337,11 @@ export class Metro {
         if (I.instanceColor) I.instanceColor.needsUpdate = true;
       }
   }
+  /** Height of the platform you stand on, or null. */
+  floor() {
+    const m = this.G.p.metro;
+    return m?.st && !m.out ? at(m.l, m.s).y + 1.1 : null;
+  }
   /** Light and haze under the ground. Call after env.set(). */
   light(env) {
     const n = U.night.value;

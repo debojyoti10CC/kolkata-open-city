@@ -13,7 +13,8 @@
 // A wall e has: a, b ends, l length, t unit direction along it, n unit direction out of it, m middle, ry heading.
 import * as THREE from 'three';
 import { M, nearRoad } from './geo.js';
-import { Kit, stone, L } from './landmarks.js';
+import { Kit, stone, L, small } from './landmarks.js';
+import { S as SF, surf } from './surface.js';
 const V = (x, y, z) => new THREE.Vector3(x, y, z),
   PI = Math.PI;
 /** Flat shape w by h, standing on y = 0 and centred on x = 0. k: see the top of the file. */
@@ -100,9 +101,10 @@ const solid = (K, m, p, y, h) => {
  */
 export function raise(K, p, o) {
   const E = edges(p),
-    H = o.floors.reduce((a, f) => a + f.h, o.y || 0);
+    H = o.floors.reduce((a, f) => a + f.h, o.y || 0),
+    F = small();
   solid(K, o.wall, p, 0, H);
-  solid(K, o.roof || (L.hroof ||= stone(0xa39a8c, { g: 0.6 })), p, H, 0.75);
+  solid(K, o.roof || (L.hroof ||= stone(0xa39a8c, { g: 0.6, s: SF.concrete })), p, H, 0.75);
   for (const e of E) {
     // at: point s metres along the wall and `out` metres in front of it. band: moulding along the whole wall
     const at = (s, out) => [e.a[0] + e.t[0] * s + e.n[0] * out, e.a[1] + e.t[1] * s + e.n[1] * out],
@@ -111,6 +113,15 @@ export function raise(K, p, o) {
         K.box(m, x, y, z, e.l + d * 1.4, h, d, e.ry);
       };
     M.wall(e.a[0], e.a[1], e.b[0], e.b[1]);
+    // ---- close by: teeth under the cornice, stones up the corners
+    const tooth = (s, y, out, w, h, d, m = o.trim) => {
+      const [x, z] = at(s, out);
+      F(m, x, y, z, w, h, d, e.ry);
+    };
+    for (let s = 0.3; s < e.l; s += 0.55) tooth(s, H - 0.24, 0.62, 0.27, 0.24, 0.3);
+    if (!o.pil && e.l > 6)
+      for (let y = o.y || 0, i = 0; y < H - 1.3; y += 0.62, i++)
+        for (const s of [0.45, e.l - 0.45]) tooth(s, y, 0.06, i & 1 ? 0.62 : 0.92, 0.54, 0.14);
     if (o.y) band(0, o.y, 0.3, o.trim);
     band(H, 0.7, 0.95, o.trim);
     band(H - 0.7, 0.7, 0.5, o.trim);
@@ -144,6 +155,21 @@ export function raise(K, p, o) {
           const [x, z] = at(s, 0.16);
           K.box(o.trim, x, y + f.s - 0.22, z, w + 0.8, 0.22, 0.34, e.ry);
         }
+        // ---- close by: brackets, mouldings at the sides, a keystone, thin bars before the glass
+        const top = y + f.s + f.o,
+          // where the arch begins
+          str = f.o - w * (f.k || 0);
+        for (const k of [-1, 1]) {
+          if (f.s > 0.6) tooth(s + k * w * 0.42, y + f.s - 0.5, 0.17, 0.18, 0.3, 0.26);
+          tooth(s + k * (w / 2 + 0.2), y + f.s, 0.12, 0.15, str, 0.16);
+          tooth(s + k * (w / 2 + 0.2), y + f.s + str, 0.13, 0.32, 0.16, 0.24);
+          if (f.ped) tooth(s + k * (w / 2 + 0.3), top - 0.12, 0.17, 0.2, 0.44, 0.34);
+        }
+        tooth(s, top - 0.12, 0.13, 0.34, f.ped ? 0.42 : 0.56, 0.24);
+        if (!f.mul && !o.mul) {
+          tooth(s, y + f.s, 0.12, 0.07, f.o - 0.1, 0.06);
+          for (const k of [0.33, 0.66]) tooth(s, y + f.s + str * k, 0.12, w, 0.06, 0.06);
+        }
         if (f.mul || o.mul)
           // eslint-disable-next-line no-unused-vars -- not used, safe to remove
           for (const [u, v, W, H] of [
@@ -174,6 +200,11 @@ export function raise(K, p, o) {
           K.box(o.trim2 || o.trim, x, y0, z, o.pil[1], H - y0 - 0.6, 0.36, e.ry);
           K.box(o.trim, x, H - 1.3, z, o.pil[1] + 0.3, 0.6, 0.5, e.ry);
         }
+        // foot and neck
+        const pw = o.pil[2] == 'col' ? 0.95 : o.pil[1];
+        tooth(s, y0, 0.2, pw + 0.28, 0.3, 0.6);
+        tooth(s, y0 + 0.3, 0.2, pw + 0.14, 0.14, 0.5);
+        tooth(s, H - 1.62, 0.2, pw + 0.12, 0.13, 0.46);
       }
     // ---- pinnacles, battlements
     if (o.pin)
@@ -268,19 +299,27 @@ export function buildHistoric(scene) {
     emissiveIntensity: 0,
   });
   L.hdark = new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.4 });
-  const shut = new THREE.MeshStandardMaterial({ color: 0x1f5a49, roughness: 0.7 }),
-    red = stone(0xc4533f, { g: 0.72, c: 0.36, up: '.5,.25,.18', h: 40 }),
+  const shut = surf(new THREE.MeshStandardMaterial({ color: 0x1f5a49, roughness: 0.7 }), SF.wood),
+    red = stone(0xc4533f, { g: 0.72, c: 0.36, up: '.5,.25,.18', h: 40, s: SF.brick }),
     cream = stone(0xf0e4c4, { g: 0.75, up: '.8,.62,.4', h: 45 }),
     white = stone(0xf6f2e8, { g: 0.76, up: '.85,.72,.55', h: 50 }),
     yellow = stone(0xf0d692, { g: 0.78, up: '.8,.6,.35', h: 40 }),
-    brick = stone(0xc25a42, { g: 0.7, c: 0.36, up: '.5,.25,.18', h: 40 }),
-    slate = stone(0x7a332b, { g: 0.8 }),
+    brick = stone(0xc25a42, { g: 0.7, c: 0.36, up: '.5,.25,.18', h: 40, s: SF.brick }),
+    slate = stone(0x7a332b, { g: 0.8, s: SF.brick }),
     grey = stone(0xb9bcb8, { g: 0.7 }),
     // eslint-disable-next-line no-unused-vars -- making a material uses up an id, which can change drawing order
     glass = new THREE.MeshStandardMaterial({ color: 0x2a3b45, roughness: 0.15, metalness: 0.5 }),
-    green = stone(0x2f7a58, { g: 0.7 }),
-    gold = new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.85, roughness: 0.3 }),
-    bronze = new THREE.MeshStandardMaterial({ color: 0x26352f, metalness: 0.7, roughness: 0.4 });
+    green = stone(0x2f7a58, { g: 0.7, s: SF.paint }),
+    gold = surf(
+      new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.85, roughness: 0.3 }),
+      SF.metal,
+      { a: 0.6 },
+    ),
+    bronze = surf(
+      new THREE.MeshStandardMaterial({ color: 0x26352f, metalness: 0.7, roughness: 0.4 }),
+      SF.metal,
+      { size: 1.4 },
+    );
   // F: one storey for raise(): height, opening height, opening width, arch, sill, extras
   const F = (h, o, w, k, s = 1, x = {}) => ({ h, o, w, k, s, ...x }),
     done = (K, o) => K.build(scene);
@@ -769,9 +808,9 @@ export function buildHistoric(scene) {
     // ---- Nakhoda Mosque
     nakhoda(p) {
       const deep = stone(0xb8443a, { g: 0.72, up: '.5,.3,.25', h: 45 }),
-        iv = stone(0xf2ead2, { g: 0.8, up: '.7,.75,.6', h: 70 }),
+        iv = stone(0xf2ead2, { g: 0.8, up: '.7,.75,.6', h: 70, s: SF.stone }),
         dom = stone(0xe6ebe4, { g: 0.8, r: 0.35, up: '.5,.8,.7', h: 70 }),
-        tip = stone(0x4f8f83, { r: 0.4, g: 0.8 });
+        tip = stone(0x4f8f83, { r: 0.4, g: 0.8, s: SF.paint });
       const K = new Kit(),
         r = raise(K, p, {
           wall: deep,

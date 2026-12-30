@@ -16,7 +16,6 @@ import {
   EffectComposer,
   RenderPass,
   EffectPass,
-  BloomEffect,
   SMAAEffect,
   SMAAPreset,
   ToneMappingEffect,
@@ -34,10 +33,15 @@ import '@fontsource/hind-siliguri/latin-600.css';
 import '@fontsource/hind-siliguri/latin-700.css';
 import '@fontsource/hind-siliguri/bengali-600.css';
 import './style.css';
-import { loadMap, M } from './geo.js';
+import { deckAt, loadMap, M } from './geo.js';
 import { makeEnv, U } from './env.js';
+import { makeMirrors } from './mirror.js';
+import { Glow } from './glow.js';
+import { Fog } from './fog.js';
+import { Grade } from './grade.js';
 import { noiseTex } from './textures.js';
-import { buildCity, updateCity, cityLights, G as CG } from './city.js';
+import { makeSurfaces } from './surface.js';
+import { buildCity, updateCity, cityLights, fineMeshes, G as CG } from './city.js';
 import { buildLandmarks, landLights, L } from './landmarks.js';
 import * as Outer from './outer.js';
 import { vehLights } from './vehicles.js';
@@ -47,17 +51,25 @@ import { $ } from './ui.js';
 const q = new URLSearchParams(location.search);
 /**
  * Quality levels. shadow: shadow map size in pixels. shadowR: half the width of the shadowed area, metres.
- * rain: number of drops. refl: width of the mirror image in pixels, 0 turns reflections off.
+ * rain: number of drops. refl: width of the mirror images in pixels.
+ * mirrors: how many of them are drawn per frame. glass: 1 if walls of glass get one. lite: 1 for simpler ground.
  * leaf: leaf cards per tree. treeN: metres up to which trees are drawn in full. people, cars: how many.
  * lamps: real lights kept near the player. dpr: highest pixel ratio. ao: ambient occlusion, 0 off, 2 better.
- * det: metres around the camera that get balconies, signs and so on. smaa: smooth edges, 1 on.
+ * tex: pixels per side of the PBR surfaces.
+ * det: metres around the camera that get balconies, signs and so on. fine: the same for window frames, pipes,
+ * street furniture and other small things. smaa: smooth edges, 1 on.
+ * glow: how wide lamps glow, in steps that each double the width.
+ * fog: steps along the view, scale of its picture, street lamps with a halo, and the least fog worth drawing.
  */
 const LEVEL = {
   low: {
     shadow: 1024,
     shadowR: 90,
     rain: 2500,
-    refl: 0,
+    refl: 384,
+    mirrors: 0.5,
+    glass: 0,
+    lite: 1,
     leaf: 70,
     treeN: 70,
     people: 46,
@@ -66,13 +78,19 @@ const LEVEL = {
     dpr: 1,
     ao: 0,
     det: 260,
+    fine: 70,
+    tex: 256,
     smaa: 0,
+    glow: 6,
+    fog: { steps: 8, scale: 0.34, lamps: 4, min: 0.0016 },
   },
   mid: {
     shadow: 2048,
     shadowR: 120,
     rain: 5000,
     refl: 640,
+    mirrors: 1,
+    glass: 1,
     leaf: 110,
     treeN: 110,
     people: 90,
@@ -81,13 +99,19 @@ const LEVEL = {
     dpr: 1.25,
     ao: 1,
     det: 390,
+    fine: 110,
+    tex: 512,
     smaa: 1,
+    glow: 7,
+    fog: { steps: 14, scale: 0.5, lamps: 8, min: 0.0004 },
   },
   high: {
     shadow: 4096,
     shadowR: 170,
     rain: 9000,
     refl: 1024,
+    mirrors: 2,
+    glass: 1,
     leaf: 150,
     treeN: 170,
     people: 150,
@@ -96,39 +120,13 @@ const LEVEL = {
     dpr: 1.5,
     ao: 2,
     det: 520,
+    fine: 170,
+    tex: 512,
     smaa: 1,
+    glow: 7,
+    fog: { steps: 20, scale: 0.5, lamps: 14, min: 0.0004 },
   },
 };
-/** Final colour pass: a little more saturation and contrast, warm lights, cool shadows, dark corners, film grain. */
-class Grade extends Effect {
-  constructor() {
-    super(
-      'Grade',
-      `
-        uniform float n,flash;
-        void mainImage(const in vec4 i,const in vec2 uv,out vec4 o) {
-          vec3 c=i.rgb;
-          float l=dot(c,vec3(.2126,.7152,.0722));
-          c=mix(vec3(l),c,1.16);
-          c+=vec3(.022,.006,-.018)*smoothstep(.2,.9,l)*(1.-n)+vec3(-.008,0.,.016)*(1.-smoothstep(0.,.4,l));
-          c=mix(c,c*c*(3.-2.*c),.10);
-          vec2 d=(uv-.5)*vec2(1.,.82);
-          c*=1.-smoothstep(.32,.85,length(d))*.42;
-          float g=fract(sin(dot(uv*resolution+time*61.,vec2(12.9898,78.233)))*43758.5453)-.5;
-          c+=g*.014;
-          c=c*.965+.018;
-          o=vec4(c,i.a);
-        }
-      `,
-      {
-        uniforms: new Map([
-          ['n', U.night],
-          ['flash', new THREE.Uniform(0)],
-        ]),
-      },
-    );
-  }
-}
 /** Blurs the edges of the picture outwards when driving fast. Uniform k is the strength, 0 is off. */
 class Speed extends Effect {
   constructor() {
@@ -205,7 +203,9 @@ async function boot() {
   prog(0.12);
   await pause();
   U.noise.value = noiseTex();
-  const env = makeEnv(renderer, scene, Q);
+  await makeSurfaces(Q.tex, pause);
+  const env = makeEnv(renderer, scene, Q),
+    mirrors = makeMirrors(renderer, scene, Q);
   await pause();
   // landmarks go first: lamps and trees then keep clear of the walls they add. markBlocked() flags lanes with a wall in them.
   buildLandmarksFirst();
@@ -222,7 +222,7 @@ async function boot() {
   g.init();
   prog(0.95);
   await pause();
-  // ---- effects, in drawing order: scene, ambient occlusion, speed blur, then bloom, tone mapping and colour
+  // ---- effects, in drawing order: scene, ambient occlusion, fog, collecting the glow, speed blur, then glow, tone mapping and colour
   const comp = new EffectComposer(renderer, {
     frameBufferType: THREE.HalfFloatType,
     multisampling: 0,
@@ -249,18 +249,16 @@ async function boot() {
     ao.setQualityMode(Q.ao > 1 ? 'Low' : 'Performance');
     comp.addPass(ao);
   }
+  const fog = new Fog(Q, env, cam),
+    glow = new Glow(Q.glow);
+  comp.addPass(fog);
+  comp.addPass(glow.pass);
   const spd = new Speed(),
     sp = new EffectPass(cam, spd);
   comp.addPass(sp);
-  const bloom = new BloomEffect({
-    mipmapBlur: true,
-    intensity: 0.62,
-    luminanceThreshold: 1.05,
-    luminanceSmoothing: 0.35,
-    radius: 0.72,
-  });
   const tm = new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC });
-  const fx = [bloom, tm, new Grade()];
+  const grade = new Grade(),
+    fx = [glow, tm, grade];
   if (Q.smaa) fx.push(new SMAAEffect({ preset: Q.smaa > 1 ? SMAAPreset.HIGH : SMAAPreset.MEDIUM }));
   comp.addPass(new EffectPass(cam, ...fx));
   /** Fits the camera and all effects to the window. */
@@ -319,11 +317,22 @@ async function boot() {
       cam.position.z + f3.z * Q.det * 0.35,
       Q.det,
       o.film ? 40 : 1,
+      cam.position.x + f3.x * Q.fine * 0.4,
+      cam.position.z + f3.z * Q.fine * 0.4,
     );
     Outer.updateOuter(cam.position.x, cam.position.z);
     g.hud(dt);
     g.sound();
-    bloom.intensity = 0.42 + U.night.value * 0.45;
+    // wet air spreads light more
+    glow.power = 2 + U.rain.value * 0.7 + Math.min(1, env.air.k * 40);
+    grade.plain = g.plain;
+    // a paused game still has to show what the menu changes
+    grade.look(dt || 0.016, {
+      st: env.st,
+      k: env.air.k,
+      under: g.metro.under,
+      pandal: Math.hypot(cam.position.x - L.pandal.x, cam.position.z - L.pandal.z),
+    });
     tm.adaptive = false;
     renderer.toneMappingExposure = 1.75;
     // speed blur starts above 12 m/s
@@ -334,33 +343,28 @@ async function boot() {
     // shadows are redrawn every second frame to save time
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = !!o.film || nf % 2 == 0;
-    // ---- mirror image: at street level when it is wet, at river level (-3.6 m) near water
-    const rv = nearRiver(cam.position);
-    if (Q.refl && !g.metro.under && (U.wet.value > 0.03 || rv)) {
-      env.mirror(cam, U.wet.value > 0.25 ? 0 : rv ? -3.6 : 0, [
-        ...CG.ground,
-        ...CG.water,
-        g.beacon,
-        g.arrows,
-        g.smoke,
-      ]);
-    } else U.reflOn.value = 0;
+    // ---- mirror images: whatever floor lies flat around you, the river, and a glass wall
+    const me = g.p.car || g.p,
+      wet = U.wet.value > 0.03,
+      s = wet && !g.p.metro && me.y > 1 ? deckAt(me.x, me.z, me.y) : null,
+      rise = s && (s.yb - s.ya) / (s.l * s.l);
+    mirrors.update(cam, dt, {
+      under: g.metro.under,
+      y: g.metro.floor() ?? (g.metro.under ? null : s ? s.y : wet ? 0 : nearPools() ? L.poolY : null),
+      deck: s && { x: me.x, z: me.z, gx: rise * (s.bx - s.ax), gz: rise * (s.bz - s.az) },
+      flat: [...CG.ground, ...CG.water, ...L.pools],
+      always: [g.beacon, g.arrows, g.smoke, env.rain],
+      fine: fineMeshes(),
+      haze: g.metro.under ? 0 : env.air.k,
+    });
+    fog.update({ under: g.metro.under, lamps: CG.lamps, heads: g.hl, all: o.film });
     // so close to its walls, shading in the corners of a coach turns into smudges
     if (ao) ao.enabled = !(g.p.metro && !g.p.metro.st && !g.p.metro.out);
     comp.render(dt);
     nf++;
   }
-  /** Is the point close to the river, the pandal's pond or the Victoria Memorial? Only then is a dry mirror worth drawing. */
-  const nearRiver = p => {
-    const x = p.x,
-      z = p.z;
-    return (
-      (x < -700 && z < 2700 && x > -2673) ||
-      (z < -1700 && x < 200) ||
-      Math.hypot(x - L.pandal.x, z - L.pandal.z) < 220 ||
-      Math.hypot(x + 864, z - 2193) < 300
-    );
-  };
+  /** Is the camera near one of the pools of the Victoria Memorial? */
+  const nearPools = () => L.pools.some(p => p.position.distanceTo(cam.position) < 160);
   Object.assign(window, {
     K: {
       geo: Geo,
@@ -370,6 +374,10 @@ async function boot() {
       CG,
       g,
       env,
+      mirrors,
+      glow,
+      fog,
+      grade,
       scene,
       cam,
       renderer,

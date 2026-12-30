@@ -20,37 +20,47 @@ A title button calls `start()`, which calls `g.begin()`. That creates your taxi 
 1. `g.update(dt)` moves everything: you, your cars, traffic and trams, the crowd, the mission `tick`, the waiting mission steps, fares and places. It is skipped while the game is paused or the map is open.
 2. `g.camera(dt)` places the camera. Before you start, the title view does it.
 3. `env.set()` sets the light for the hour and weather. `cityLights()`, `landLights()` and `vehLights()` turn lamps up at night.
-4. `updateCity()` adds balconies, awnings and signs near you, removes far ones, and hides distant trees and lamps.
+4. `updateCity()` adds balconies, awnings and signs near you, removes far ones, and hides distant trees and lamps. Closer still, within `Q.fine` metres, it adds the small parts from `fine.js`. Small boxes on landmarks, made with `small()` and `bits()`, disappear at a distance that also follows `Q.fine`.
 5. `g.hud()` and `g.sound()` update the screen panels and the sound.
-6. `env.mirror()` draws the reflection if the street is wet or the river is near. Then `comp.render()` draws the picture and its effects.
+6. `mirrors.update()` draws the mirror images that are in view: the floor, the water and a glass wall. Then `comp.render()` draws the picture and its effects.
 
 If frames are slow, the loop lowers the drawing resolution by itself and raises it again later.
 
 ## Files
 
-| In `src`       | What it does                                                                                                  |
-| -------------- | ------------------------------------------------------------------------------------------------------------- |
-| `main.js`      | Start-up, graphics levels, screen effects, the frame loop                                                     |
-| `geo.js`       | Loads the map. Finds roads, walls, water and routes. Gives flyovers a height. Converts latitude and longitude |
-| `env.js`       | Sky, sun, fog, rain, the mirror, and the values shared by all shaders                                         |
-| `city.js`      | Ground, road paint, kerbs, ordinary buildings, trees, lamps, wires                                            |
-| `landmarks.js` | `Kit`, `stone()`, Howrah Bridge, Victoria Memorial, Eden Gardens, the pandal, flyovers                        |
-| `historic.js`  | `raise()`, and landmarks built on their mapped outline, such as the GPO                                       |
-| `textures.js`  | Every picture, drawn on a canvas at load: walls, shop signs, leaves, noise                                    |
-| `vehicles.js`  | Vehicle shapes, colours and driving numbers                                                                   |
-| `outer.js`     | The city along the metro and Biswa Bangla Sarani, loaded in tiles of 1 km as you come near                    |
-| `newtown.js`   | Biswa Bangla Gate                                                                                             |
-| `rails.js`     | Shapes of the metro: track, tunnels, viaducts, stations, entrances, coaches                                   |
-| `metro.js`     | `Metro`: the timetable, stations, riding, changing lines                                                      |
-| `player.js`    | `Car` (how driving feels) and `Player` (walking and the camera)                                               |
-| `traffic.js`   | Other vehicles and the trams                                                                                  |
-| `people.js`    | Bodies, clothes, walking, and the crowd                                                                       |
-| `game.js`      | Rules, keys, missions, fares, saving, the screen panels, and `Pilot`, which drives a car along a route        |
-| `story.js`     | Mission list, dialogue and day names                                                                          |
-| `new-game.js`  | The question before a new game replaces a saved one                                                           |
-| `ui.js`        | Places to find, the small map and the full map                                                                |
-| `audio.js`     | All sound                                                                                                     |
-| `style.css`    | The look of the page and panels                                                                               |
+| In `src`       | What it does                                                                                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `main.js`      | Start-up, graphics levels, screen effects, the frame loop                                                                                                     |
+| `geo.js`       | Loads the map. Finds roads, walls, water and routes. Gives flyovers a height. Converts latitude and longitude                                                 |
+| `env.js`       | Sky, sun, fog, rain, and the values shared by all shaders                                                                                                     |
+| `mirror.js`    | Flat mirrors: wet streets and flyovers, metro platforms, pools, the river, glass walls                                                                        |
+| `glow.js`      | The glow round lamps, signs and lit windows. A material says in its alpha how much of its colour is light of its own                                          |
+| `weather.js`   | The six seasons, and how much fog there is at each hour, on each day and after rain                                                                           |
+| `fog.js`       | Volumetric fog: shafts of sun, halos of street lamps, beams of headlights, mist on water and grass                                                            |
+| `grade.js`     | Colour grading: a look for each hour, season, rain, the metro and the pandal, blended every frame                                                             |
+| `city.js`      | Ground, road paint, kerbs, ordinary buildings, trees, lamps, wires                                                                                            |
+| `landmarks.js` | `Kit`, `stone()`, Howrah Bridge, Victoria Memorial, Eden Gardens, the pandal, flyovers                                                                        |
+| `historic.js`  | `raise()`, and landmarks built on their mapped outline, such as the GPO                                                                                       |
+| `fine.js`      | Fine detail close to you: window frames, shutters, pipes, roof clutter, street furniture, railway sleepers. `Tpl` models are stamped into one mesh per square |
+| `surface.js`   | PBR surfaces: plaster, brick, asphalt, wood, steel, cloth, skin… `surf()` gives any material one, `uvMaps()` makes maps for a picture                         |
+| `textures.js`  | Every picture, drawn on a canvas at load: walls, shop signs, leaves, noise                                                                                    |
+| `vehicles.js`  | Vehicle shapes, colours and driving numbers                                                                                                                   |
+| `trim.js`      | Small parts of vehicles that only show close by: window frames, wipers, handles, ladders                                                                      |
+| `outer.js`     | The city along the metro and Biswa Bangla Sarani, loaded in tiles of 1 km as you come near                                                                    |
+| `newtown.js`   | Biswa Bangla Gate                                                                                                                                             |
+| `rails.js`     | Shapes of the metro: track, tunnels, viaducts, stations, entrances, coaches                                                                                   |
+| `metro.js`     | `Metro`: the timetable, stations, riding, changing lines                                                                                                      |
+| `player.js`    | `Car` (how driving feels) and `Player` (walking and the camera)                                                                                               |
+| `traffic.js`   | Other vehicles and the trams                                                                                                                                  |
+| `people.js`    | Draws everybody: skin, silk, hair and the light on them, and the crowd                                                                                        |
+| `body.js`      | The shapes of people: faces, hair, hands, clothes, in three levels of detail                                                                                  |
+| `gait.js`      | How people move: a skeleton per person, steps with weight in them, springs for hair and cloth                                                                 |
+| `game.js`      | Rules, keys, missions, fares, saving, the screen panels, and `Pilot`, which drives a car along a route                                                        |
+| `story.js`     | Mission list, dialogue and day names                                                                                                                          |
+| `new-game.js`  | The question before a new game replaces a saved one                                                                                                           |
+| `ui.js`        | Places to find, the small map and the full map                                                                                                                |
+| `audio.js`     | All sound                                                                                                                                                     |
+| `style.css`    | The look of the page and panels                                                                                                                               |
 
 | In `tools`                                                       | What it does                                                                                                                                                                        |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -148,6 +158,8 @@ To open a line that is unfinished today, change its entry in `tools/metro-data.m
 
 Everything else is flat, so height is one number: `y`, the height of the road under a car or a person. `deckY(x, z, y)` gives it. A car at the foot of a ramp steps up on to the deck; a car in the street under a high deck stays down, because the deck is more than a step above it. Walls have a height too. `collide(p, radius, y)` and `ray()` skip a wall when `y` is not between its `lo` and `hi`: a barrier stops only what is on its deck, and a pillar or a low roof only what is in the street. `M.wall()` sets `hi` by itself for anything built under a high deck. If you compare the places of two vehicles, compare `y` as well, or the one on the flyover will stop for the one below.
 
+**Surfaces.** `makeSurfaces()` in `surface.js` draws 18 surfaces once at load into two texture arrays, `U.pbA` (colour, metalness) and `U.pbB` (slope, roughness, occlusion), `Q.tex` pixels wide. Most shapes have no uv coordinates, so `surf(material, S.brick)` lays the surface on from the side it faces: in world space, or with `own: 1` in the object's own space for things that move. Call it after `patch()`, never before, because `patch()` replaces the shader code. Colours in `fine.js` and `trim.js` name their surface, which travels as the fourth number of the vertex colour.
+
 **Ordinary buildings.** `buildingGeo()` lifts each outline into walls and a flat roof. A floor is 3.3 m. Buildings are joined into tiles of 460 m. The style number, 0 to 7, picks a wall picture from the list `F` in `textures.js`. `detail()` adds shop signs, balconies and water tanks only near the camera.
 
 **Landmarks** use `Kit`, a box of parts. You add simple shapes, and `build()` joins all shapes that share a material into one mesh. This goes in `src/landmarks.js`:
@@ -236,7 +248,7 @@ To test it, run `npm test -- missions`, or only yours with `node tools/play.mjs 
 
 **Vehicles.** `DEF` in `vehicles.js` has one function per kind: `taxi`, `car`, `rival`, `auto`, `bus`, `tram`, `truck`, `rick`. Each returns its parts, size, top speed `max`, acceleration `acc`, `grip` and `steer`. `tram` and `rick` leave out `grip` and `steer`, because nobody drives them. `makeVehicle()` builds the model, and `lod()` swaps in a plain one far away. `Car.sub()` holds the driving, and `Car.body()` the springs. Traffic does not use `Car`. It slides along street sections, chooses a turn at each junction, and is removed 270 m from you. `KINDS` in `traffic.js` sets the mix. Trams follow `M.tram`.
 
-**People.** There are three bodies (trousers, dhoti, saree), each with a plain version for far away. All people of one body are drawn at once, and the walking is done in the shader `VS`. `ppl.add({ k, top, bot, skin, x, z, r })` adds a person, and `mode` is 0 to walk or stand, 1 to wave an arm, 2 to sit. `Crowd` walks people along footpaths near you.
+**People.** There are three bodies (trousers, dhoti, saree), each in three levels of detail. `body.js` makes the shapes. `gait.js` works out 24 bones for each person on the processor every frame; they travel to the graphics card as a small picture, `ppl.bones`, one row per person, and the shader `VS` bends the bodies with it. All people of one body are drawn at once. `ppl.add({ k, top, bot, skin, x, z, r })` adds a person, and `mode` is 0 to walk or stand, 1 to talk or wave an arm, 2 to sit. Optional: `hair` ('open' or 'plait'), `wear` (names in `OPT`, such as `['specs', 'scarf']`), `grey` and `silk` from 0 to 1, `dance: true`. To walk, move `x` and `z` and turn `ph` on; the length of the step follows from the two, so feet do not slide. Eyes, brows and lips are painted by the shader (`PAINT`), in metres on the standing figure. `Crowd` walks people along footpaths near you.
 
 **Sound.** `audio.js` makes every sound from oscillators and noise. `frame()` is called each frame with speed, rain and distance to the pandal. `dhak()` plays one step of the drum pattern. Browsers allow sound only after a click, so it starts with the title buttons.
 
@@ -244,13 +256,16 @@ To test it, run `npm test -- missions`, or only yours with `node tools/play.mjs 
 
 `LEVEL` in `main.js` sets the numbers for each level. With no choice made, touch screens get low, and other machines are judged by the name of their graphics chip.
 
-|                             | low    | mid    | high       |
-| --------------------------- | ------ | ------ | ---------- |
-| People, cars                | 46, 20 | 90, 32 | 150, 44    |
-| Shadow picture, pixels      | 1024   | 2048   | 4096       |
-| Distance of street detail   | 260 m  | 390 m  | 520 m      |
-| Reflections, corner shading | No     | Yes    | Yes, finer |
-| Lamps that light the street | 0      | 4      | 6          |
+|                             | low                                    | mid                 | high                        |
+| --------------------------- | -------------------------------------- | ------------------- | --------------------------- |
+| People, cars                | 46, 20                                 | 90, 32              | 150, 44                     |
+| Shadow picture, pixels      | 1024                                   | 2048                | 4096                        |
+| Distance of street detail   | 260 m                                  | 390 m               | 520 m                       |
+| Reflections                 | Small, no glass, every second frame    | One image per frame | Two images per frame, finer |
+| Glow                        | Yes                                    | Yes, wider          | Yes, wider                  |
+| Fog                         | 8 steps, only when there is much of it | 14 steps            | 20 steps                    |
+| Corner shading              | No                                     | Yes                 | Yes, finer                  |
+| Lamps that light the street | 0                                      | 4                   | 6                           |
 
 | Address                       | Does                                                                                                                         |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |

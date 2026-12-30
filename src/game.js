@@ -15,6 +15,7 @@
 // nearRoad, st is env.st, dt seconds since the last frame. M is the map, L the landmarks.
 import * as THREE from 'three';
 import { M, nearRoad, nearDeck, route, fromLL, hash } from './geo.js';
+import { additive } from './glow.js';
 import { U } from './env.js';
 import { L } from './landmarks.js';
 import { Car, Player } from './player.js';
@@ -24,7 +25,9 @@ import { durga, lod } from './vehicles.js';
 import { Sound } from './audio.js';
 import { $, PLACES, mini, Map as PaperMap, drawMap } from './ui.js';
 import { MISSIONS, LINES, DAYS } from './story.js';
+import { SEASONS, seasonOf } from './weather.js';
 import { glowTex } from './textures.js';
+import { S as SF, surf } from './surface.js';
 import { ready, isReady } from './outer.js';
 import { Metro } from './metro.js';
 // KEY: the name of the saved game in the browser. STEER: the same for the steering choice. cl keeps a number between two limits.
@@ -109,7 +112,6 @@ export class Game {
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
         uniforms: { c: { value: new THREE.Color('#ffb02e') }, time: U.time },
         vertexShader: `
             varying vec2 u;
@@ -128,7 +130,7 @@ export class Game {
             }
           `,
       });
-    this.beacon = new THREE.Mesh(cg, cm);
+    this.beacon = new THREE.Mesh(cg, additive(cm, true));
     this.beacon.visible = false;
     scene.add(this.beacon);
     const s = new THREE.Shape(
@@ -238,14 +240,16 @@ export class Game {
     fg.setAttribute('color', new THREE.BufferAttribute(this.fk.c, 3));
     this.fire = new THREE.Points(
       fg,
-      new THREE.PointsMaterial({
-        size: 1.5,
-        map: glowTex(),
-        vertexColors: true,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
+      additive(
+        new THREE.PointsMaterial({
+          size: 1.5,
+          map: glowTex(),
+          vertexColors: true,
+          transparent: true,
+          depthWrite: false,
+        }),
+        true,
+      ),
     );
     this.fire.frustumCulled = false;
     scene.add(this.fire);
@@ -299,8 +303,24 @@ export class Game {
     };
     // ---- the cast. The names must match those in story.js
     this.cast = {
-      'Haru Kaku': mk(-6.6, 12.6, { k: 1, top: '#e9e3d2', bot: '#f4f1e6', skin: '#a26a46' }),
-      Mini: mk(6.4, 12.8, { k: 2, top: '#1f7a6d', bot: '#e0922f', skin: '#c08a60', s: 0.95, vis: false }),
+      'Haru Kaku': mk(-6.6, 12.6, {
+        k: 1,
+        top: '#e9e3d2',
+        bot: '#f4f1e6',
+        skin: '#a26a46',
+        grey: 1,
+        wear: ['specs', 'tache', 'scarf'],
+      }),
+      Mini: mk(6.4, 12.8, {
+        k: 2,
+        top: '#1f7a6d',
+        bot: '#e0922f',
+        skin: '#c08a60',
+        s: 0.95,
+        vis: false,
+        hair: 'open',
+        wear: [],
+      }),
       'Shefali-di': this.ppl.add({
         ...this.xz(this.spot.tea),
         r: this.spot.tea.face,
@@ -309,6 +329,9 @@ export class Game {
         bot: '#2456a4',
         skin: '#94603f',
         s: 0.93,
+        hair: 'plait',
+        wear: [],
+        grey: 0.3,
       }),
       Montu: this.ppl.add({
         ...this.xz(this.spot.montu),
@@ -318,6 +341,7 @@ export class Game {
         bot: '#f0ede4',
         skin: '#c08a60',
         s: 1.02,
+        wear: ['shades', 'chain'],
       }),
       'Nimai Pal': this.ppl.add({
         ...this.xz(this.spot.kumor),
@@ -327,14 +351,16 @@ export class Game {
         bot: '#d9d2bf',
         skin: '#94603f',
         s: 0.97,
+        grey: 0.6,
+        wear: ['specs', 'scarf'],
       }),
     };
-    this.dress();
     // ---- dancers, and three dhakis with their drums
     this.dance = [];
     for (let i = 0; i < 14; i++) {
       const p = mk((hash(i, 2) - 0.5) * 15, (i % 2 ? 13 : 15) + hash(i, 3) * 3, {
         k: i % 3 ? 2 : 0,
+        dance: true,
         top: ['#d8437a', '#e8b23a', '#c9553c', '#f2ecdc'][i % 4],
         bot: i % 3 ? ['#c3203a', '#f2ede0', '#d8437a', '#e0922f'][i % 4] : '#f0ebdd',
         mode: i % 4 == 0 ? 1 : 0,
@@ -354,80 +380,6 @@ export class Game {
     this.tr.initTrams(6);
     this.fareT = 8;
   }
-  /** Small things worn by the speaking cast: hair, glasses, scarves, jewellery. */
-  dress() {
-    // ml(colour, roughness, metalness) makes a material.
-    // add(name, f) gives f a function A(shape, material, x, y, z, turn x, turn y, turn z) that adds a piece
-    const ml = (c, r = 0.7, m = 0) =>
-        new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m }),
-      wh = ml(0xe6e2da, 0.95),
-      bk = ml(0x15130f, 0.4),
-      add = (n, f) => {
-        const p = this.cast[n],
-          g = new THREE.Group();
-        f((geo, m, x, y, z, rx = 0, ry = 0, rz = 0) => {
-          const e = new THREE.Mesh(geo, m);
-          e.position.set(x, y, z);
-          e.rotation.set(rx, ry, rz);
-          e.castShadow = true;
-          g.add(e);
-          return e;
-        });
-        this.scene.add(g);
-        p.acc = g;
-      };
-    const hair = (A, m, r = 0.1) => {
-        const e = A(new THREE.SphereGeometry(r, 20, 14), m, 0, 1.676, -0.025);
-        e.scale.set(1.0, 0.95, 1.1);
-      },
-      specs = (A, m) => {
-        for (const s of [-1, 1]) {
-          A(new THREE.TorusGeometry(0.024, 0.0032, 6, 20), m, s * 0.033, 1.624, 0.108);
-          A(new THREE.BoxGeometry(0.003, 0.004, 0.1), m, s * 0.08, 1.63, 0.055, 0, s * -0.42);
-        }
-        A(new THREE.BoxGeometry(0.02, 0.004, 0.004), m, 0, 1.628, 0.112);
-      };
-    const cloth = (A, c) => {
-      const m = ml(c, 0.95);
-      for (const s of [-1, 1])
-        A(new THREE.BoxGeometry(0.085, 0.42, 0.018), m, s * 0.11, 1.19, 0.128, 0.06, 0, s * 0.05);
-      A(new THREE.TorusGeometry(0.115, 0.03, 8, 20, Math.PI), m, 0, 1.385, 0.02, -1.45, 0, Math.PI * 0);
-    };
-    add('Haru Kaku', A => {
-      hair(A, wh);
-      specs(A, bk);
-      for (const s of [-1, 1])
-        A(
-          new THREE.CapsuleGeometry(0.0075, 0.03, 4, 8),
-          wh,
-          s * 0.017,
-          1.5605,
-          0.108,
-          0,
-          0,
-          1.571 + s * -0.28,
-        );
-      cloth(A, 0xb5282f);
-    });
-    add('Nimai Pal', A => {
-      hair(A, ml(0x8d8a84, 0.95), 0.099);
-      specs(A, ml(0xc9a04a, 0.3, 0.8));
-      cloth(A, 0xd8cfb8);
-    });
-    add('Montu', A => {
-      for (const s of [-1, 1]) {
-        const e = A(new THREE.SphereGeometry(0.03, 14, 10), bk, s * 0.034, 1.624, 0.094);
-        e.scale.set(1, 0.8, 0.5);
-      }
-      A(new THREE.BoxGeometry(0.04, 0.005, 0.005), bk, 0, 1.63, 0.106);
-      A(new THREE.TorusGeometry(0.085, 0.006, 6, 24), ml(0xd9a441, 0.3, 0.9), 0, 1.36, 0.03, 1.2);
-    });
-    add('Mini', A => {
-      for (const s of [-1, 1])
-        A(new THREE.SphereGeometry(0.011, 10, 8), ml(0xd9a441, 0.3, 0.9), s * 0.09, 1.57, 0.0);
-      A(new THREE.TorusGeometry(0.072, 0.005, 6, 24), ml(0xd9a441, 0.3, 0.9), 0, 1.385, 0.02, 1.3);
-    });
-  }
   /** Just the x and z of o. */
   xz(o) {
     return { x: o.x, z: o.z };
@@ -437,20 +389,20 @@ export class Game {
     const g = new THREE.Group(),
       b = new THREE.Mesh(
         new THREE.CylinderGeometry(0.2, 0.2, 0.62, 18).rotateZ(1.571).scale(1, 1.15, 1.15),
-        new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.7 }),
+        surf(new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.7 }), SF.rubber, { own: 1 }),
       );
     g.add(b);
     for (const s of [-1, 1]) {
       const r = new THREE.Mesh(
         new THREE.TorusGeometry(0.235, 0.03, 8, 22).rotateY(1.571).translate(s * 0.3, 0, 0),
-        new THREE.MeshStandardMaterial({ color: 0xb3122c }),
+        surf(new THREE.MeshStandardMaterial({ color: 0xb3122c }), SF.cloth, { own: 1 }),
       );
       g.add(r);
     }
     for (let i = 0; i < 9; i++) {
       const f = new THREE.Mesh(
         new THREE.PlaneGeometry(0.1, 0.62),
-        new THREE.MeshStandardMaterial({ color: 0xffffff, side: 2 }),
+        surf(new THREE.MeshStandardMaterial({ color: 0xffffff, side: 2 }), SF.hair, { own: 1 }),
       );
       f.position.set(0.32, 0.42, (i - 4) * 0.05);
       f.rotation.x = (i - 4) * 0.16;
@@ -464,10 +416,16 @@ export class Game {
   /** Builds the tea stall behind the spot s. */
   teaStall(s) {
     const g = new THREE.Group(),
-      w = new THREE.MeshStandardMaterial({ color: 0x6b4124, roughness: 0.8 }),
-      cl2 = new THREE.MeshStandardMaterial({ color: 0x2c6da8, roughness: 0.8, side: 2 }),
-      al = new THREE.MeshStandardMaterial({ color: 0xc4c7c8, metalness: 0.9, roughness: 0.3 }),
-      cy = new THREE.MeshStandardMaterial({ color: 0xa85a35, roughness: 0.9 });
+      w = surf(new THREE.MeshStandardMaterial({ color: 0x6b4124, roughness: 0.8 }), SF.wood),
+      cl2 = surf(new THREE.MeshStandardMaterial({ color: 0x2c6da8, roughness: 0.8, side: 2 }), SF.cloth),
+      al = surf(
+        new THREE.MeshStandardMaterial({ color: 0xc4c7c8, metalness: 0.9, roughness: 0.3 }),
+        SF.metal,
+        { own: 1 },
+      ),
+      cy = surf(new THREE.MeshStandardMaterial({ color: 0xa85a35, roughness: 0.9 }), SF.plaster, {
+        size: 0.6,
+      });
     // B(material, x, y, z, width, height, depth) adds a box
     const B = (m, x, y, z, a, b, c) => {
       const e = new THREE.Mesh(new THREE.BoxGeometry(a, b, c), m);
@@ -499,9 +457,15 @@ export class Game {
   /** Three ferries and six country boats, which go up and down the river. */
   boats() {
     this.bt = [];
-    const w = new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.8 }),
-      wh = new THREE.MeshStandardMaterial({ color: 0xe8e6dc, roughness: 0.6 }),
-      bl = new THREE.MeshStandardMaterial({ color: 0x2467a8, roughness: 0.6 }),
+    const w = surf(new THREE.MeshStandardMaterial({ color: 0x4a3524, roughness: 0.8 }), SF.wood, { own: 1 }),
+      wh = surf(new THREE.MeshStandardMaterial({ color: 0xe8e6dc, roughness: 0.6 }), SF.paint, {
+        own: 1,
+        size: 2,
+      }),
+      bl = surf(new THREE.MeshStandardMaterial({ color: 0x2467a8, roughness: 0.6 }), SF.paint, {
+        own: 1,
+        size: 2,
+      }),
       lt = new THREE.MeshStandardMaterial({ color: 0xffe9c0, emissive: 0xffc070, emissiveIntensity: 0 });
     this.boatL = lt;
     // a hull of length l, width b and depth h, with a pointed bow
@@ -539,7 +503,10 @@ export class Game {
         g.add(new THREE.Mesh(hull(8.5, 1.9, 0.7), w));
         const r = new THREE.Mesh(
           new THREE.CylinderGeometry(0.95, 0.95, 3, 14, 1, true, -1.571, 3.142).rotateX(1.571).rotateY(1.571),
-          new THREE.MeshStandardMaterial({ color: 0x9b7b4c, roughness: 0.95, side: 2 }),
+          surf(new THREE.MeshStandardMaterial({ color: 0x9b7b4c, roughness: 0.95, side: 2 }), SF.cloth, {
+            own: 1,
+            size: 0.8,
+          }),
         );
         r.rotation.y = 0;
         r.position.set(-1, 0.7, 0);
@@ -597,7 +564,7 @@ export class Game {
       if (c == 'KeyR') this.unstick();
       if (c == 'KeyX' && this.m) this.giveUp();
       if (c == 'KeyT') {
-        this.env.st.hour = (this.env.st.hour + 3) % 24;
+        this.later(3);
         this.toast('Three hours later');
       }
     });
@@ -664,6 +631,29 @@ export class Game {
       s.rainT = s.rainT ? 0 : 0.8;
       $('#rainbtn').textContent = s.rainT ? 'Stop the rain' : 'Make it rain';
     };
+    // ---- season and fog: each press goes one further, and at the end back to what the days and the weather bring
+    const air = () => {
+      const s = this.env.st;
+      $('#seasonbtn').textContent = (s.hold === null ? 'Now: ' : 'Always ') + seasonOf(s).t.toLowerCase();
+      $('#fogbtn').textContent = ['Fog by the weather', 'Thick fog', 'No fog'][s.fog];
+    };
+    $('#seasonbtn').onclick = () => {
+      const s = this.env.st;
+      s.hold = s.hold === null ? 0 : s.hold + 1 < SEASONS.length ? s.hold + 1 : null;
+      air();
+    };
+    $('#fogbtn').onclick = () => {
+      this.env.st.fog = (this.env.st.fog + 1) % 3;
+      air();
+    };
+    // natural colours: the picture without its look, see grade.js
+    this.plain = false;
+    $('#colbtn').onclick = e => {
+      this.plain = !this.plain;
+      e.target.textContent = this.plain ? 'Natural colours' : 'Film colours';
+    };
+    this.airText = air;
+    air();
     $('#talk').onclick = () => this.talkP?.();
     // ---- phones: the round stick, and buttons that act as keys
     if (matchMedia('(pointer:coarse)').matches) {
@@ -704,6 +694,19 @@ export class Game {
         b.onpointerup = b.onpointercancel = () => dispatchEvent(new KeyboardEvent('keyup', { code: c }));
       }
     }
+  }
+  /** Lets h hours pass. After the story every midnight brings the next season. */
+  later(h) {
+    const st = this.env.st;
+    st.hour += h;
+    if (st.hour < 24) return;
+    st.hour %= 24;
+    st.day++;
+    if (this.done < MISSIONS.length) return;
+    st.season = (st.season + 1) % SEASONS.length;
+    if (st.hold !== null) return;
+    const s = seasonOf(st);
+    this.toast(`${s.t}, ${s.bn}`, s.s);
   }
   /** Shows the time on the clock, for example 7:05 pm. */
   showHour() {
@@ -782,6 +785,7 @@ export class Game {
     $('#giveup').hidden = !this.m;
     $('#hour').value = this.env.st.hour;
     $('#hour').disabled = !!this.m;
+    this.airText();
     $('#log').textContent =
       `Part ${Math.min(this.done + 1, MISSIONS.length)} of ${MISSIONS.length}. ${this.seen.size} of ${PLACES.length} places found. ${this.fares} fares driven.`;
   }
@@ -1450,6 +1454,7 @@ export class Game {
       for (let i = 0; i < 26; i++) {
         const p = this.ppl.rand(i % 2 ? 2 : 1);
         p.mode = i % 3 == 0 ? 1 : 0;
+        p.dance = true;
         p.pr = [-(5 + (i % 7) * 1.4), ((i % 4) - 1.5) * 1.5];
         p.x = e.x;
         p.z = e.z;
@@ -1790,7 +1795,7 @@ export class Game {
         ],
         k * 4,
       );
-      f.c.set([c.r * 2.6, c.g * 2.6, c.b * 2.6], k * 3);
+      f.c.set([c.r * 8, c.g * 8, c.b * 8], k * 3);
     }
     if (this.snd.on) this.snd.tick(this.snd.c.currentTime + 0.15, 160, 0.6, 0.6, 0.35, this.snd.m);
   }
@@ -1847,8 +1852,7 @@ export class Game {
   update(dt) {
     this.t += dt;
     const p = this.p,
-      k = this.keys,
-      st = this.env.st;
+      k = this.keys;
     // ---- input. mx: right, my: forward, each -1..1. hb: hand brake
     const D = (a, b) => (k.has(a) || k.has(b) ? 1 : 0);
     let mx = this.ease(dt, D('KeyD', 'ArrowRight') - D('KeyA', 'ArrowLeft')) + this.touch.x,
@@ -1862,7 +1866,7 @@ export class Game {
       mx = my = 0;
       hb = !!p.car;
     }
-    if (!this.m) st.hour = (st.hour + dt * this.clock) % 24;
+    if (!this.m) this.later(dt * this.clock);
     // ---- you: driving or walking
     if (p.car) {
       const c = p.car;
@@ -1997,15 +2001,6 @@ export class Game {
     }
     this.lights(m);
     // ---- hair, glasses and so on follow the person who wears them
-    for (const n in this.cast) {
-      const p = this.cast[n];
-      if (p.acc) {
-        p.acc.visible = p.vis !== false;
-        p.acc.position.set(p.x, p.y + 0.004, p.z);
-        p.acc.rotation.y = p.r;
-        p.acc.scale.setScalar(p.s);
-      }
-    }
     this.ppl.draw(this.cam);
     // ---- vehicles far away become simpler
     {

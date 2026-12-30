@@ -1,18 +1,21 @@
-// Sky, sun, haze, rain, and the mirrored view that wet streets and the river use.
+// Sky, sun, haze and rain.
 //
 // Exports: U, the values shared by all shaders, and makeEnv(), which builds the sky and the lights.
 //
 // Short names: st = weather state that the game changes, KEY = colours through the day,
 // zen / hor = colour at the top of the sky and at the horizon, hemi = light from the whole sky,
 // pm = tool that turns the sky into an environment map, es = small scene it photographs,
-// rt = image the mirror is drawn into, vc = the mirrored camera, rn = rain now, h = hour,
+// rn = rain now, h = hour,
 // Q = quality settings from main.js, C(h) = make a colour.
 import * as THREE from 'three';
+import { breathe } from './weather.js';
 import './textures.js'; // nothing is used from it here; this only keeps the order in which files are loaded
 /**
  * Shared shader uniforms. Give the same object to a material and it follows along by itself.
  * time: seconds. night, wet, rain: 0 to 1. noise: tileable noise image (textures.js).
- * refl, reflM, reflOn: mirror image, matrix from world to mirror image, and whether to use it.
+ * pbA, pbB, pbMid: the PBR surfaces (surface.js).
+ * refl.., reflW.., reflG..: images of the floor, water and glass mirrors, each with its matrix (M) and strength (On),
+ *   and the planes of the floor (P) and the glass (GP): normal and distance. See mirror.js.
  * sunDir: direction to the sun, or to the moon at night. hero: set to the player's place on the ground.
  */
 export const U = {
@@ -21,9 +24,20 @@ export const U = {
   wet: { value: 0 },
   rain: { value: 0 },
   noise: { value: null },
+  pbA: { value: null },
+  pbB: { value: null },
+  pbMid: { value: new Float32Array(18) },
   refl: { value: null },
   reflM: { value: new THREE.Matrix4() },
   reflOn: { value: 0 },
+  reflP: { value: new THREE.Vector4(0, 1, 0, 0) },
+  reflW: { value: null },
+  reflWM: { value: new THREE.Matrix4() },
+  reflWOn: { value: 0 },
+  reflG: { value: null },
+  reflGM: { value: new THREE.Matrix4() },
+  reflGP: { value: new THREE.Vector4() },
+  reflGOn: { value: 0 },
   sunDir: { value: new THREE.Vector3(0, 1, 0) },
   hero: { value: new THREE.Vector3() },
 };
@@ -46,8 +60,9 @@ const KEY = [
  * Builds sky, sun, fog and rain.
  * @param {THREE.WebGLRenderer} renderer
  * @param {THREE.Scene} scene
- * @param {object} Q quality level: shadow, shadowR, rain and refl are used
- * @returns {{st, set, sky, sun, hemi, mirror, rain}} st is the weather state, set and mirror run every frame
+ * @param {object} Q quality level: shadow, shadowR and rain are used
+ * @returns {{st, set, sky, sun, hemi, rain, air, fogC}} st is the weather state, set runs every frame,
+ *   air and fogC are how thick the fog is and its colour
  */
 export function makeEnv(renderer, scene, Q) {
   // ---- sky dome: gradient, sun disc, clouds, stars
@@ -91,7 +106,8 @@ export function makeEnv(renderer, scene, Q) {
           vec3 c=mix(hor,zen,pow(smoothstep(0.,.75,h),.55));
           float s=max(dot(v,sunD),0.);
           c+=sunC*(pow(s,8.)*.16+pow(s,64.)*.35)*(1.-night*.8);
-          c+=sunC*smoothstep(.99955,.99975,s)*mix(14.,3.,night);
+          float glow=smoothstep(.99955,.99975,s);
+          c+=sunC*glow*mix(14.,3.,night);
           if(v.y>.015) {
             vec2 p=v.xz/(v.y+.12);
             vec2 w=vec2(time*.0016,time*.0007);
@@ -106,9 +122,11 @@ export function makeEnv(renderer, scene, Q) {
             vec2 id=floor(g);
             float r=fract(sin(dot(id,vec2(12.98,78.2)))*43758.5);
             float st=step(.985,r)*smoothstep(.35,.0,length(fract(g)-.5));
+            glow*=1.-a*.93;
             c+=st*night*(1.-a)*(.4+.6*sin(time*2.+r*90.))*smoothstep(.05,.4,h);
           }
-          gl_FragColor=vec4(c,1.);
+          // alpha: see glow.js
+          gl_FragColor=vec4(c,1.-glow);
         }
       `,
     }),
@@ -198,8 +216,24 @@ export function makeEnv(renderer, scene, Q) {
   rain.visible = false;
   scene.add(rain);
   // hour 0..24, cloud cover 0..1, rainT and wetT: the rain and wetness to drift towards (0..1),
+  // season: 0..5, see weather.js, hold: season held in the menu, or null, fog: 0 by the weather, 1 thick, 2 none, day: counts up,
   // last and lastC: hour and rain when the environment map was last made, flash: seconds of lightning left
-  const st = { hour: 8.2, cloud: 0.42, rainT: 0, wetT: 0, last: -9, lastC: -9, flash: 0 };
+  const st = {
+    hour: 8.2,
+    cloud: 0.42,
+    rainT: 0,
+    wetT: 0,
+    last: -9,
+    lastC: -9,
+    flash: 0,
+    season: 2,
+    hold: null,
+    fog: 0,
+    day: 0,
+  };
+  // the fog in the air, see weather.js. fogC: its colour
+  const air = {},
+    fogC = new THREE.Color();
   let envRT = null;
   const a = new THREE.Color(),
     b = new THREE.Color();
@@ -259,6 +293,12 @@ export function makeEnv(renderer, scene, Q) {
       rn * 0.0011 +
       U.night.value * 0.00022 +
       (h > 5 && h < 8.5 ? 0.00035 * (1 - Math.abs(h - 6.7) / 1.9) : 0);
+    // ---- fog: takes away sun and gives back light from all sides
+    breathe(air, st, dt, h, rn, U.wet.value);
+    fogC.copy(scene.fog.color);
+    const veil = 1 - Math.exp(-air.k * air.top * 0.7);
+    sun.intensity *= 1 - veil * 0.6;
+    hemi.intensity *= 1 + veil * 0.12;
     if (st.flash > 0) {
       st.flash -= dt;
       hemi.intensity += Math.max(0, st.flash) * 14 * (Math.sin(st.flash * 70) > 0 ? 1 : 0.3);
@@ -278,60 +318,5 @@ export function makeEnv(renderer, scene, Q) {
     }
     scene.environmentIntensity = 1.35 + U.night.value * 0.9;
   }
-  // ---- planar mirror
-  const W = Q.refl,
-    rt = W
-      ? new THREE.WebGLRenderTarget(W, Math.round(W * 0.56), {
-          type: THREE.HalfFloatType,
-          generateMipmaps: true,
-          minFilter: THREE.LinearMipmapLinearFilter,
-        })
-      : null;
-  U.refl.value = rt?.texture || null;
-  const vc = new THREE.PerspectiveCamera();
-  const n = new THREE.Vector3(),
-    tg = new THREE.Vector3();
-  /**
-   * Draws the scene upside down into U.refl, as seen in a flat mirror.
-   * @param {THREE.PerspectiveCamera} cam the real camera
-   * @param {number} y height of the mirror in metres
-   * @param {THREE.Object3D[]} hide things to leave out, such as the water itself
-   */
-  function mirror(cam, y, hide) {
-    if (!rt) return;
-    vc.fov = cam.fov;
-    vc.aspect = cam.aspect;
-    vc.near = 0.3;
-    vc.far = 1500;
-    vc.position.set(cam.position.x, 2 * y - cam.position.y, cam.position.z);
-    cam.getWorldDirection(n);
-    tg.copy(cam.position).add(n);
-    tg.y = 2 * y - tg.y;
-    vc.up.set(0, 1, 0).applyQuaternion(cam.quaternion);
-    vc.up.y *= -1;
-    vc.lookAt(tg);
-    vc.updateMatrixWorld();
-    vc.updateProjectionMatrix();
-    // the first matrix moves clip space (-1..1) to texture space (0..1)
-    U.reflM.value
-      .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
-      .multiply(vc.projectionMatrix)
-      .multiply(vc.matrixWorldInverse);
-    const was = hide.map(o => o.visible);
-    hide.forEach(o => (o.visible = false));
-    const r = rain.visible;
-    rain.visible = false;
-    U.reflOn.value = 0;
-    const s = renderer.shadowMap.autoUpdate;
-    renderer.shadowMap.autoUpdate = false;
-    renderer.setRenderTarget(rt);
-    renderer.clear();
-    renderer.render(scene, vc);
-    renderer.setRenderTarget(null);
-    renderer.shadowMap.autoUpdate = s;
-    hide.forEach((o, i) => (o.visible = was[i]));
-    rain.visible = r;
-    U.reflOn.value = 1;
-  }
-  return { st, set, sky, sun, hemi, mirror, rain };
+  return { st, set, sky, sun, hemi, rain, air, fogC };
 }
