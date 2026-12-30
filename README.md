@@ -7,12 +7,13 @@ It runs in the browser, with no install and no account.
 
 [![Play the game](https://img.shields.io/badge/▶_Play_it_now-f6b91a?style=for-the-badge&labelColor=a3172d)](https://kolkata-open-city.vercel.app)
 
+[![10.8K views on X](https://img.shields.io/badge/10.8K_views-on_X-a3172d?logo=x&labelColor=000)](https://x.com/debojyotidm/status/2137846855686103508)
+![78,000 buildings](https://img.shields.io/badge/buildings-78%2C000-f6b91a)
+![5 metro lines](https://img.shields.io/badge/metro_lines-5-1f4fbf)
+![6 story missions](https://img.shields.io/badge/story_missions-6-a3172d)
+
 [![Live on Vercel](https://img.shields.io/website?url=https%3A%2F%2Fkolkata-open-city.vercel.app&label=Vercel&logo=vercel&up_message=live&down_message=down)](https://kolkata-open-city.vercel.app)
 [![Check](https://github.com/debojyoti10CC/kolkata-open-city/actions/workflows/check.yml/badge.svg)](https://github.com/debojyoti10CC/kolkata-open-city/actions/workflows/check.yml)
-[![Views of this page](https://hits.sh/github.com/debojyoti10CC/kolkata-open-city.svg?label=views&color=a3172d)](https://hits.sh/github.com/debojyoti10CC/kolkata-open-city/)
-[![Stars](https://img.shields.io/github/stars/debojyoti10CC/kolkata-open-city?color=f6b91a)](https://github.com/debojyoti10CC/kolkata-open-city/stargazers)
-[![Forks](https://img.shields.io/github/forks/debojyoti10CC/kolkata-open-city?color=f6b91a)](https://github.com/debojyoti10CC/kolkata-open-city/forks)
-[![Contributors](https://img.shields.io/github/contributors/debojyoti10CC/kolkata-open-city)](https://github.com/debojyoti10CC/kolkata-open-city/graphs/contributors)
 [![MIT licence](https://img.shields.io/github/license/debojyoti10CC/kolkata-open-city)](LICENSE)
 
 [Play](https://kolkata-open-city.vercel.app) · [Contribute](CONTRIBUTING.md) · [How it works](docs/ARCHITECTURE.md) · [Report something](https://github.com/debojyoti10CC/kolkata-open-city/issues/new/choose)
@@ -99,15 +100,11 @@ Know a corner of Kolkata that is wrong or missing? You are who this needs, wheth
 
 ## Thank you
 
-The game went online on 28 December 2026. By 30 December, [the post about it on X](https://x.com/debojyotidm/status/2137846855686103508) had:
-
-| Views | Likes | Bookmarks | Replies | Reposts |
-| ----- | ----- | --------- | ------- | ------- |
-| 10.8K | 185   | 69        | 34      | 12      |
+The game went online on 28 December 2026. Two days later, [the post about it on X](https://x.com/debojyotidm/status/2137846855686103508) had passed **10,000 views**.
 
 <a href="https://x.com/debojyotidm/status/2137846855686103508"><img src="docs/x-post.jpg" width="420" alt="The post on X: GTA, but it's Kolkata edition. 10.8K views"></a>
 
-And people started to build it. The first pull requests from the community:
+And people from the community are already building it:
 
 - [@SamimNaser](https://github.com/SamimNaser) made Esc close the pause menu ([#13](https://github.com/debojyoti10CC/kolkata-open-city/pull/13))
 - [@ame-ml-ai](https://github.com/ame-ml-ai) stopped a new game from replacing a saved one without asking ([#14](https://github.com/debojyoti10CC/kolkata-open-city/pull/14))
