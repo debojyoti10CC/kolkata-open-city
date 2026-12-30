@@ -50,6 +50,42 @@ const m = await now();
 await esc();
 const n = await now();
 check('Esc closes the map and does not pause', m.map && !n.map && !n.paused);
+// ---- gentler steering: a tap turns the car less, a held key still turns it fully, and the choice is kept
+const steer = () =>
+  p.evaluate(() => {
+    const g = K.g,
+      C = g.taxi,
+      q = K.geo.nearRoad(-100, 900, 1),
+      // drive one second with the key held for so many of the 60 frames: how far it turned, and the wheel's furthest point
+      turn = held => {
+        C.x = q.x;
+        C.z = q.z;
+        C.h = Math.atan2(-q.hz, q.hx);
+        C.vf = 8;
+        C.vl = C.yr = C.st = g.sx = 0;
+        const h = C.h;
+        let full = 0;
+        for (let i = 0; i < 60; i++) {
+          full = Math.max(full, g.ease(1 / 60, i < held ? 1 : 0));
+          C.step(1 / 60, 0, g.sx, 0);
+        }
+        return [Math.abs(C.h - h), full];
+      };
+    g.paused = true;
+    g.p.enter(C);
+    const o = { tap: turn(9), hold: turn(60), text: document.querySelector('#steerbtn').textContent };
+    g.p.leave();
+    g.paused = false;
+    return o;
+  });
+const plain = await steer();
+await esc();
+await p.evaluate(() => document.querySelector('#steerbtn').click());
+await esc();
+const soft = await steer();
+check('a tap steers less with gentler steering', soft.tap[0] < plain.tap[0] * 0.5 && soft.tap[0] > 0);
+check('a held key still steers fully', soft.hold[1] == 1);
+check('the button says so', /off$/.test(plain.text) && /on$/.test(soft.text));
 // ---- the map and the metro. fade() runs on game time, so wait for its end instead of counting seconds
 await until('K.geo.M.tiles&&K.g.metro.doors?.length');
 const r = await p.evaluate(async () => {
@@ -94,6 +130,7 @@ const no = await now();
 check('a new game asks before it replaces a saved one', asked == 1 && !no.on && no.save == save);
 await p.tap('#cont');
 await until('K.g.running');
+check('gentler steering is still on after a reload', await p.evaluate('K.g.gentle'));
 check('Continue does not ask, and keeps the money', asked == 1 && (await p.evaluate('K.g.money')) == 777);
 await open();
 answer = true;

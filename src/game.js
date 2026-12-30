@@ -27,9 +27,10 @@ import { MISSIONS, LINES, DAYS } from './story.js';
 import { glowTex } from './textures.js';
 import { ready, isReady } from './outer.js';
 import { Metro } from './metro.js';
-// KEY: the name of the saved game in the browser. cl keeps a number between two limits.
+// KEY: the name of the saved game in the browser. STEER: the same for the steering choice. cl keeps a number between two limits.
 // ang brings an angle into -PI..PI
 const KEY = 'kolkata-open-city',
+  STEER = KEY + '-gentle-steering',
   TAU = Math.PI * 2,
   cl = THREE.MathUtils.clamp,
   ang = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -88,6 +89,12 @@ export class Game {
       if (s) {
         this.saved = s;
       }
+    } catch {}
+    // gentle: a held steering key turns the wheel slowly. sx: how far it has turned, -1..1
+    this.gentle = false;
+    this.sx = 0;
+    try {
+      this.gentle = localStorage.getItem(STEER) == '1';
     } catch {}
     this.places = PLACES.map(([t, b, la, lo, f], i) => {
       const [x, z] = fromLL(la, lo);
@@ -639,6 +646,15 @@ export class Game {
       } else s.start();
       $('#sndbtn').textContent = 'Sound ' + (s.on ? 'on' : 'off');
     };
+    const steer = () => ($('#steerbtn').textContent = 'Gentler steering ' + (this.gentle ? 'on' : 'off'));
+    $('#steerbtn').onclick = () => {
+      this.gentle = !this.gentle;
+      steer();
+      try {
+        localStorage.setItem(STEER, this.gentle ? '1' : '0');
+      } catch {}
+    };
+    steer();
     $('#hour').oninput = e => {
       this.env.st.hour = +e.target.value;
       this.showHour();
@@ -1813,6 +1829,13 @@ export class Game {
     m.a.set([a, s], i * 2);
     m.v[i] = [(Math.random() - 0.5) * 0.9, 0.5 + Math.random() * 0.6, (Math.random() - 0.5) * 0.9, 1];
   }
+  /** Gentler steering: turns x, a key's -1, 0 or 1, into a wheel that needs 0.7 s to turn fully. Else x itself. */
+  ease(dt, x) {
+    if (!this.gentle || !this.p.car) return (this.sx = x);
+    // letting go or steering the other way brings the wheel back faster
+    const v = x && x * this.sx >= 0 ? 1.4 : 5;
+    return (this.sx += cl(x - this.sx, -v * dt, v * dt));
+  }
   // ------ every frame
   /** Moves the whole world by dt seconds. */
   update(dt) {
@@ -1822,7 +1845,7 @@ export class Game {
       st = this.env.st;
     // ---- input. mx: right, my: forward, each -1..1. hb: hand brake
     const D = (a, b) => (k.has(a) || k.has(b) ? 1 : 0);
-    let mx = D('KeyD', 'ArrowRight') - D('KeyA', 'ArrowLeft') + this.touch.x,
+    let mx = this.ease(dt, D('KeyD', 'ArrowRight') - D('KeyA', 'ArrowLeft')) + this.touch.x,
       my = D('KeyW', 'ArrowUp') - D('KeyS', 'ArrowDown') - this.touch.y,
       hb = k.has('Space');
     // the tests and the film steer through this
