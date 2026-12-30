@@ -641,7 +641,10 @@ export class Crowd {
       return;
     }
   }
-  /** Moves a walker to its spot on the footpath. dt 0 puts it there at once, otherwise it glides. */
+  /**
+   * Moves a walker to its spot on the footpath. dt 0 puts it there at once, otherwise it walks there.
+   * lag is how many metres it still has to go: many when it crosses the road at a corner.
+   */
   place(p, dt = 0) {
     const N = M.nodes,
       e = p.e,
@@ -663,18 +666,25 @@ export class Crowd {
       p.x = x;
       p.z = z;
     } else {
-      const k = Math.min(1, dt * 3);
+      const d = Math.hypot(x - p.x, z - p.z),
+        // not faster than somebody in a hurry
+        k = Math.min(1, dt * 3, (2.4 * dt) / (d || 1));
       p.x += (x - p.x) * k;
       p.z += (z - p.z) * k;
+      p.lag = d * (1 - k);
     }
-    const r = Math.atan2(dx * p.dir, dz * p.dir) + (p.idle ? p.seed : 0);
+    // it looks where it goes
+    const r =
+      dt && p.lag > 1.5
+        ? Math.atan2(x - p.x, z - p.z)
+        : Math.atan2(dx * p.dir, dz * p.dir) + (p.idle ? p.seed : 0);
     let d = r - p.r;
     d = Math.atan2(Math.sin(d), Math.cos(d));
     p.r += dt ? d * Math.min(1, dt * 6) : d;
   }
   /**
    * Moves everybody by dt seconds. x, z is where you are: walkers far from it are replaced.
-   * cars is a list of { x, z, v speed in m/s, rad size in metres } to jump away from.
+   * cars is a list of { x, z, h heading, v speed in m/s, L length, W width in metres } to step away from.
    */
   update(dt, x, z, cars) {
     const far = 130;
@@ -687,18 +697,26 @@ export class Crowd {
       }
       let v = p.idle ? 0 : p.sp;
       for (const c of cars) {
+        if (Math.abs(c.v) < 0.6) continue;
         const dx = p.x - c.x,
           dz = p.z - c.z,
-          d = Math.hypot(dx, dz);
-        if (d < c.rad + 1.3 && Math.abs(c.v) > 0.6) {
-          const k = (c.rad + 1.3 - d) * 8 * dt;
-          p.fx += (dx / (d || 1)) * k * 2;
-          p.fz += (dz / (d || 1)) * k * 2;
-          v = 3.4;
-          p.scare = 1;
-        }
+          fx = Math.cos(c.h),
+          fz = -Math.sin(c.h),
+          // f: metres in front of its middle, the way it moves. l: metres to its side
+          f = (dx * fx + dz * fz) * Math.sign(c.v),
+          l = dz * fx - dx * fz,
+          // inn: how far inside the strip it needs. The strip reaches half a second ahead of the bumper
+          inn = c.W / 2 + 0.9 - Math.abs(l);
+        if (inn <= 0 || f < -c.L / 2 - 0.3 || f > c.L / 2 + 1 + Math.abs(c.v) * 0.5) continue;
+        // step out sideways, to the nearer side
+        const k = Math.min(inn * 16, 7) * dt * (l < 0 ? -1 : 1);
+        p.fx -= fz * k;
+        p.fz += fx * k;
+        v = 3.4;
+        p.scare = 1;
       }
-      if (!p.idle) {
+      // still crossing the road: get there first, then go on along the street
+      if (!p.idle && !(p.lag > 1.5)) {
         p.t += v * dt * p.dir;
         // at the corner: pick another street, or turn round
         if (p.t < 0 || p.t > p.e.l) {
