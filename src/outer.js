@@ -32,7 +32,12 @@ export async function startOuter(s, q, tries = 1) {
   base(g, W);
   dropFrame();
   parapets(g);
-  flyovers(scene, M.elev2);
+  flyovers(scene, M.decks2);
+  // what stands on a new deck or under a new ramp is in the way
+  const by = new Set(M.decks2.flatMap(d => d.r.nd));
+  for (const d of M.decks2)
+    for (const q of d.p) if (q.y < 6) for (const s of M.rg.near(q.x, q.z, 12, [])) by.add(s.a).add(s.b);
+  markBlocked([...by]);
   for (const t of M.tiles) {
     t.st = 0;
     t.bl = [];

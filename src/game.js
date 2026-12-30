@@ -14,7 +14,7 @@
 // Elsewhere: x, z metres (z grows to the south), h heading of a car in radians, q an answer from
 // nearRoad, st is env.st, dt seconds since the last frame. M is the map, L the landmarks.
 import * as THREE from 'three';
-import { M, nearRoad, route, fromLL, hash } from './geo.js';
+import { M, nearRoad, nearDeck, route, fromLL, hash } from './geo.js';
 import { U } from './env.js';
 import { L } from './landmarks.js';
 import { Car, Player } from './player.js';
@@ -833,8 +833,8 @@ export class Game {
       return;
     }
     const m = this.me();
-    this.route = route(m.x, m.z, g.x, g.z);
-    if (this.route.length) this.route.push([g.x, g.z]);
+    this.route = route(m.x, m.z, g.x, g.z, false, m.y || 0);
+    if (this.route.length) this.route.push([g.x, g.z, 0]);
     this.rt = 0;
   }
   /** Puts you in your car on the road nearest to x, z. */
@@ -852,6 +852,8 @@ export class Game {
     c.z = q.z - q.hx * o;
     c.h = Math.atan2(-q.hz, q.hx);
     c.vf = c.vl = c.yr = 0;
+    // nearRoad knows only the street, so this is also the way down from a flyover
+    c.y = c.vy = c.tilt = 0;
     c.pose();
     this.p.enter(c);
     this.p.sy = undefined;
@@ -888,6 +890,7 @@ export class Game {
     } else {
       this.p.x = q.x;
       this.p.z = q.z;
+      this.p.y = this.p.b.y = 0;
     }
   }
   // ------ start
@@ -1575,7 +1578,8 @@ export class Game {
     // f(c, k): c is of sort k. Keep it if it is the nearest
     const f = (c, k) => {
       const d = Math.hypot(c.x - p.x, c.z - p.z) - (c.L || c.d?.L || 4) * 0.3;
-      if (d < bd) {
+      // not the one on the flyover above
+      if (d < bd && Math.abs((c.y || 0) - p.y) < 2) {
         bd = d;
         best = [k, c];
       }
@@ -1634,6 +1638,8 @@ export class Game {
       const i = this.tr.a.indexOf(c);
       this.tr.a.splice(i, 1);
       const n2 = new Car(this.scene, c.kind, c.x, c.z, c.h, 0, c.v);
+      n2.y = c.y;
+      n2.tilt = c.tilt;
       this.cars.push(n2);
       p.enter(n2);
       this.toast('Borrowed', 'The owner is having tea');
@@ -1805,11 +1811,11 @@ export class Game {
       this.fire.geometry.attributes.color.needsUpdate = true;
     }
   }
-  /** A puff of dust at x, z. s: size in metres. a: opacity 0..1. */
-  puff(x, z, s, a) {
+  /** A puff of dust at x, z. s: size in metres. a: opacity 0..1. y: height of the road there. */
+  puff(x, z, s, a, y = 0) {
     const m = this.sm,
       i = (m.i = (m.i + 1) % m.N);
-    m.p.set([x, 0.2, z], i * 3);
+    m.p.set([x, y + 0.2, z], i * 3);
     m.a.set([a, s], i * 2);
     m.v[i] = [(Math.random() - 0.5) * 0.9, 0.5 + Math.random() * 0.6, (Math.random() - 0.5) * 0.9, 1];
   }
@@ -1845,7 +1851,8 @@ export class Game {
       if (c.hit > 2.2) {
         this.snd.crash(c.hit);
         p.shake = Math.min(1, c.hit * 0.09);
-        for (let i = 0; i < 4; i++) this.puff(c.x + Math.cos(c.h) * 2, c.z - Math.sin(c.h) * 2, 0.5, 0.4);
+        for (let i = 0; i < 4; i++)
+          this.puff(c.x + Math.cos(c.h) * 2, c.z - Math.sin(c.h) * 2, 0.5, 0.4, c.y);
       }
       if (c.thump > 0.7) this.snd.thump?.(c.thump);
       this.rubber(c);
@@ -1853,7 +1860,7 @@ export class Game {
         const bx = c.x - Math.cos(c.h) * c.L * 0.36,
           bz = c.z + Math.sin(c.h) * c.L * 0.36;
         if (Math.random() < dt * 34)
-          this.puff(bx + (Math.random() - 0.5), bz + (Math.random() - 0.5), 0.55, 0.2 + 0.3 * c.skid);
+          this.puff(bx + (Math.random() - 0.5), bz + (Math.random() - 0.5), 0.55, 0.2 + 0.3 * c.skid, c.y);
       }
     } else if (!p.tram && !p.metro && this.running)
       p.walk(
@@ -1895,11 +1902,14 @@ export class Game {
       dt,
       m.x,
       m.z,
-      p.car || p.tram || p.metro ? obs : [...obs, { x: p.x, z: p.z, L: 0.8, W: 0.8 }],
+      p.car || p.tram || p.metro ? obs : [...obs, { x: p.x, z: p.z, y: p.y, L: 0.8, W: 0.8 }],
     );
     const mv = [
-      ...this.tr.a.map(a => ({ x: a.x, z: a.z, v: a.sp, rad: a.d.W * 0.75 })),
-      ...this.cars.map(c => ({ x: c.x, z: c.z, v: c.vf, rad: c.W * 0.9 + Math.abs(c.vf) * 0.06 })),
+      // people in the street do not mind what drives on the flyover above them
+      ...this.tr.a.filter(a => a.y < 2).map(a => ({ x: a.x, z: a.z, v: a.sp, rad: a.d.W * 0.75 })),
+      ...this.cars
+        .filter(c => c.y < 2)
+        .map(c => ({ x: c.x, z: c.z, v: c.vf, rad: c.W * 0.9 + Math.abs(c.vf) * 0.06 })),
     ];
     this.crowd.update(dt, m.x, m.z, mv);
     this.beats(dt);
@@ -2038,8 +2048,12 @@ export class Game {
         fx = Math.cos(c.h),
         fz = -Math.sin(c.h);
       l.intensity = n * 900;
-      l.position.set(c.x + fx * c.L * 0.48 - fz * s * 0.55, 0.85, c.z + fz * c.L * 0.48 + fx * s * 0.55);
-      l.target.position.set(c.x + fx * 18 - fz * s * 1.3, 0, c.z + fz * 18 + fx * s * 1.3);
+      l.position.set(
+        c.x + fx * c.L * 0.48 - fz * s * 0.55,
+        c.y + 0.85,
+        c.z + fz * c.L * 0.48 + fx * s * 0.55,
+      );
+      l.target.position.set(c.x + fx * 18 - fz * s * 1.3, c.y, c.z + fz * 18 + fx * s * 1.3);
     });
     if (this.p.metro) {
       // above the street the lamps are in the roof of the platform or of the coach
@@ -2154,7 +2168,9 @@ export class Game {
       let n = 0,
         acc = -(9 + ((this.t * 7) % 9)),
         i = i0;
-      let a = [R[i0 - 1][0] + (R[i0][0] - R[i0 - 1][0]) * bt, R[i0 - 1][1] + (R[i0][1] - R[i0 - 1][1]) * bt];
+      // a point of the route is x, z and the height of the road, which only a flyover has
+      const mix = (a, b, u) => [0, 1, 2].map(k => (a[k] || 0) + ((b[k] || 0) - (a[k] || 0)) * u);
+      let a = mix(R[i0 - 1], R[i0], bt);
       // eslint-disable-next-line no-unused-vars
       acc = 9 - ((this.t * 0) % 9);
       // then an arrow every 9 m. need: metres to the next one
@@ -2169,8 +2185,8 @@ export class Game {
           continue;
         }
         const u = need / l;
-        a = [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
-        o.position.set(a[0], 0.13, a[1]);
+        a = mix(a, b, u);
+        o.position.set(a[0], a[2] + 0.13, a[1]);
         o.rotation.set(0, Math.atan2(-(b[0] - a[0]), -(b[1] - a[1])), 0);
         o.scale.setScalar(0.8 * (1 - n * 0.05));
         o.updateMatrix();
@@ -2202,7 +2218,7 @@ export class Game {
     }
     // ---- street name and key hints
     if (this.ht % 10 == 0) {
-      const q = nearRoad(m.x, m.z, 5);
+      const q = (m.y > 1 && !p.metro && nearDeck(m.x, m.z, m.y)) || nearRoad(m.x, m.z, 5);
       const n = p.metro
         ? this.metro.label()
         : q?.r.b
@@ -2266,7 +2282,7 @@ export class Game {
         return;
       }
       if (!l) {
-        b.l[k] = [x, z];
+        b.l[k] = [x, z, c.y];
         return;
       }
       const dx = x - l[0],
@@ -2274,23 +2290,23 @@ export class Game {
         d = Math.hypot(dx, dz);
       // a new piece every 35 cm. A jump of more than 4 m is a teleport, not a skid
       if (d < 0.35) return;
-      b.l[k] = [x, z];
+      b.l[k] = [x, z, c.y];
       if (d > 4) return;
       const nx = (-dz / d) * 0.1,
         nz = (dx / d) * 0.1;
       b.p.set(
         [
           l[0] - nx,
-          0.025,
+          l[2] + 0.025,
           l[1] - nz,
           l[0] + nx,
-          0.025,
+          l[2] + 0.025,
           l[1] + nz,
           x - nx,
-          0.025,
+          c.y + 0.025,
           z - nz,
           x + nx,
-          0.025,
+          c.y + 0.025,
           z + nz,
         ],
         b.i * 12,
@@ -2414,7 +2430,8 @@ export class Pilot {
       let held = 0;
       const w0 = want;
       for (const o of obs) {
-        if (o === c) continue;
+        // not for what is on the flyover above, or in the street below
+        if (o === c || Math.abs((o.y || 0) - (c.y || 0)) > 2.5) continue;
         const dx = o.x - c.x,
           dz = o.z - c.z,
           f = dx * fx + dz * fz,

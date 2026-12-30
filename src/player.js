@@ -11,9 +11,11 @@
 //   yr  turning speed, radians per second       st  angle of the front wheels, radians
 //   hy, hv  height of the body on its springs, and its speed      off  true when it is off the road
 //   rv, pv  speeds of the roll and the pitch
+//   y   height of the road under it, 0 in the street and more on a flyover; vy its speed when it falls
+//   tilt  how steeply the road climbs under it, radians
 // Short names in Player: cy, cp  camera turned sideways and tilted by hand; b  the body in people.js
 import * as THREE from 'three';
-import { M, collide, ray, onRoad, onBridge } from './geo.js';
+import { M, collide, ray, onRoad, onBridge, deckY } from './geo.js';
 import { makeVehicle, def, spin } from './vehicles.js';
 import { U } from './env.js';
 // cl keeps a number between two limits. ang brings an angle into -PI..PI
@@ -47,6 +49,9 @@ export class Car {
       pitch: 0,
       skid: 0,
       air: 0,
+      y: 0,
+      vy: 0,
+      tilt: 0,
     });
     this.pose();
   }
@@ -57,8 +62,9 @@ export class Car {
   /** Puts the 3D model where the numbers say it is. */
   pose() {
     const v = this.v;
-    v.position.set(this.x, 0, this.z);
+    v.position.set(this.x, this.y, this.z);
     v.rotation.y = this.h;
+    v.rotation.z = this.tilt;
     v.body.rotation.x = this.roll;
     v.body.rotation.z = this.pitch;
   }
@@ -76,13 +82,45 @@ export class Car {
       h = Math.max(h, this.hit);
     }
     this.hit = h;
+    this.ground(dt);
     this.body(dt);
+  }
+  /** Keeps the car on the road under it: up a ramp, along a flyover, or down to the street if it drives off the end. */
+  ground(dt) {
+    const g = deckY(this.x, this.z, this.y);
+    if (!g && !this.y) {
+      this.tilt *= Math.max(0, 1 - dt * 12);
+      return;
+    }
+    if (this.y - g > 0.35) {
+      // nothing under the wheels: fall, and land with a bump
+      this.vy -= 22 * dt;
+      this.y += this.vy * dt;
+      if (this.y <= g) {
+        this.kick(Math.min(2.6, -this.vy * 0.3));
+        this.hit = Math.max(this.hit, -this.vy * 0.5);
+        this.y = g;
+        this.vy = 0;
+      }
+    } else {
+      this.y = g;
+      this.vy = 0;
+      // the slope under the two axles, and its pull on the car
+      const fx = Math.cos(this.h) * this.L * 0.32,
+        fz = -Math.sin(this.h) * this.L * 0.32,
+        t = Math.atan2(
+          deckY(this.x + fx, this.z + fz, g + 0.3) - deckY(this.x - fx, this.z - fz, g + 0.3),
+          this.L * 0.64,
+        );
+      this.tilt += (t - this.tilt) * Math.min(1, dt * 9);
+      if (Math.abs(this.vf) > 0.3) this.vf -= Math.sin(this.tilt) * 3.5 * dt;
+    }
   }
   /** What is under the wheels: tarmac or not, kerbs and speed breakers. Gives the springs a kick. */
   feel(dt) {
     const s = Math.abs(this.vf);
     this.thump = 0;
-    const off = !onRoad(this.x, this.z, null, 0.3) && !onBridge(this.x, this.z);
+    const off = !(this.y > 0.2) && !onRoad(this.x, this.z, null, 0.3) && !onBridge(this.x, this.z);
     if (off !== this.off) {
       if (this.off !== undefined && s > 2) this.kick(Math.min(1.5, 0.35 + s * 0.06));
       this.off = off;
@@ -90,7 +128,7 @@ export class Car {
     const l = this.lb;
     this.lb = null;
     // speed breakers, filed by 40 m squares in city.js
-    if (M.brk)
+    if (M.brk && !(this.y > 0.5))
       for (const b of M.brk.get(Math.floor(this.x / 40) + ',' + Math.floor(this.z / 40)) || []) {
         // u: metres past the breaker along the road, w: metres off its middle
         const u = (this.x - b.x) * b.dx + (this.z - b.z) * b.dz,
@@ -195,7 +233,7 @@ export class Car {
       o = d.L / 2 - r;
     for (const k of d.L > 5 ? [1, 0.33, -0.33, -1] : [1, 0, -1]) {
       const p = { x: this.x + fx * o * k, z: this.z + fz * o * k },
-        n = collide(p, r);
+        n = collide(p, r, this.y);
       if (n) {
         const px = p.x - (this.x + fx * o * k),
           pz = p.z - (this.z + fz * o * k);
@@ -227,6 +265,8 @@ export class Car {
     const f = [Math.cos(this.h), -Math.sin(this.h)],
       g = [Math.cos(o.h), -Math.sin(o.h)],
       R = this.W * 0.5 + o.W * 0.5;
+    // one on a flyover and one under it do not meet
+    if (Math.abs((o.y || 0) - this.y) > 2.2) return;
     for (const k of [0.62, 0, -0.62])
       for (const j of o.L > 6 ? [0.8, 0.4, 0, -0.4, -0.8] : [0.6, 0, -0.6]) {
         const ax = this.x + ((f[0] * this.L) / 2) * k,
@@ -343,12 +383,13 @@ export class Player {
           z: c.z + Math.cos(c.h) * s * (c.W / 2 + 0.75),
         },
         o = { ...q };
-      collide(q, 0.35);
+      collide(q, 0.35, c.y);
       const m = Math.hypot(q.x - o.x, q.z - o.z);
       if (!best || m < best[0]) best = [m, q];
     }
     this.x = best[1].x;
     this.z = best[1].z;
+    this.y = this.b.y = c.y;
     c.vf *= 0.0;
     c.vl = 0;
     this.car = null;
@@ -370,10 +411,13 @@ export class Player {
     }
     this.v += (tv - this.v) * Math.min(1, dt * 9);
     const p = { x: this.x + Math.sin(this.r) * this.v * dt, z: this.z + Math.cos(this.r) * this.v * dt };
-    collide(p, 0.32);
+    collide(p, 0.32, this.y);
     this.x = p.x;
     this.z = p.z;
     const b = this.b;
+    // up a ramp and along a flyover on foot, too. Off the end of one, down to the street
+    const g = deckY(p.x, p.z, this.y);
+    if (g || this.y) b.y = this.y = this.y - g > 0.35 ? Math.max(g, this.y - 14 * dt) : g;
     b.x = this.x;
     b.z = this.z;
     b.r = this.r;
@@ -410,7 +454,7 @@ export class Player {
       dist = (this.view == 1 ? c.L * 0.5 + 7 : c.L * 0.5 + 3.7) + sp * 0.035;
       tx = c.x;
       tz = c.z;
-      ty = c.d.H * 0.72 + 0.35;
+      ty = c.d.H * 0.72 + 0.35 + (c.y || 0);
       this.fov += (56 + Math.min(20, sp * 0.62) - this.fov) * Math.min(1, dt * 3);
     } else {
       // ---- on foot: the camera sits over the shoulder
@@ -433,8 +477,10 @@ export class Player {
     const dx = Math.sin(yaw),
       dz = Math.cos(yaw),
       hd = dist * Math.cos(this.cp);
-    const w =
-        (this.metro ? this.G.metro.room(tx, tz, dx, dz, hd + 0.5) : ray(tx, tz, dx, dz, hd + 0.5)) - 0.45,
+    // by: the height of the road you are on
+    const by = c ? c.y || 0 : this.y,
+      w =
+        (this.metro ? this.G.metro.room(tx, tz, dx, dz, hd + 0.5) : ray(tx, tz, dx, dz, hd + 0.5, by)) - 0.45,
       d = Math.max(0.9, Math.min(hd, w));
     const Y = ty + Math.sin(this.cp) * dist + (hd - d) * 0.18;
     // ---- glide there, or jump if it is more than 30 m away
@@ -444,7 +490,7 @@ export class Player {
     if (!dt || this.cam.distanceToSquared({ x: px, y: Y, z: pz }) > 900) this.cam.set(px, Y, pz);
     else {
       this.cam.x += (px - this.cam.x) * k;
-      this.cam.y += (Math.max(this.y + 0.35, Y) - this.cam.y) * k;
+      this.cam.y += (Math.max(by + 0.35, Y) - this.cam.y) * k;
       this.cam.z += (pz - this.cam.z) * k;
     }
     cam.position.copy(this.cam);

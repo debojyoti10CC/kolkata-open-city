@@ -20,7 +20,7 @@
 import * as THREE from 'three';
 import earcut from 'earcut';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { M, hash, nearRoad, onRoad, onBridge, BR, inside, cutEdge } from './geo.js';
+import { M, hash, nearRoad, onRoad, onBridge, overDeck, BR, inside, cutEdge } from './geo.js';
 import { U } from './env.js';
 import { facades, signAtlas, leafTex, frondTex, glowTex } from './textures.js';
 /**
@@ -1771,7 +1771,8 @@ function trees(scene, W, Q) {
   const A = [[], []],
     Pm = [];
   const put = (x, z, s, k) => {
-    A[k].push([x, z, s, hash(x, z) * 6.28]);
+    // no crown may grow through a flyover
+    if (!overDeck(x, z, 3.5)) A[k].push([x, z, s, hash(x, z) * 6.28]);
   };
   // ---- along streets, on the footpath, every 15 m if the dice say so
   for (const r of W.roads) {
@@ -1819,6 +1820,7 @@ function trees(scene, W, Q) {
       if (Math.hypot(x + 864, z - 2193) < 130 && Math.abs(x + 864) < 75) continue;
       const q = nearRoad(x, z, 5, 12);
       if ((q && q.d < q.r.w / 2 + 2.5) || M.wg.near(x, z, 2, T1).some(w => sd(x, z, w) < 2.5)) continue;
+      if (overDeck(x, z, 3.5)) continue;
       hash(x, i) < 0.16
         ? Pm.push([x, z, 0.8 + hash(z, i) * 0.5, hash(x, z) * 6])
         : put(x, z, 0.8 + hash(i, z) * 0.7, hash(z, x) < 0.4 ? 0 : 1);
@@ -1898,7 +1900,11 @@ function lamps(scene, W) {
         const d = r.w / 2 + (r.b ? 1.2 : 0.55),
           x = ax + dx * next - dz * side * d,
           z = az + dz * next + dx * side * d;
-        if (!onRoad(x, z, r, 0.6) && !M.wg.near(x, z, 1, T1).some(w => sd(x, z, w) < 0.45)) {
+        if (
+          !onRoad(x, z, r, 0.6) &&
+          !overDeck(x, z, 0.6) &&
+          !M.wg.near(x, z, 1, T1).some(w => sd(x, z, w) < 0.45)
+        ) {
           L.push([x, z, Math.atan2(-dx * side, -dz * side), r.c]);
           if (prev && Math.hypot(prev[0] - x, prev[1] - z) < 60 && r.c >= 1)
             for (let k = 0; k < 4; k++) Wr.push([prev, [x, z], 5.7 + k * 0.28, 0.5 + hash(x, k) * 1.1]);

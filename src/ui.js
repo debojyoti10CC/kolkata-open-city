@@ -151,7 +151,8 @@ function paint(W, x0, z0, x1, z1, s) {
   // ---- streets, sorted by class: first a wide dark line, then a narrower light one on top
   const by = [0, 1, 2, 3, 4, 5].map(() => []),
     nr = [0, 0, 0, 0, 0, 0];
-  for (const r of W.roads) {
+  // the flyovers are few, so every map gets them all
+  for (const r of [...W.roads, ...M.fly]) {
     if (nr[r.c]++ % 60 == 0) by[r.c].push(new Path2D());
     along(by[r.c].at(-1), pts(r));
   }

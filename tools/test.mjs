@@ -6,6 +6,7 @@ import { serve } from './browser.mjs';
 const PARTS = {
   walk: ['walk.mjs'],
   feel: ['feel.mjs'],
+  flyover: ['fly.mjs'],
   rides: ['side.mjs'],
   menu: ['menu.mjs'],
   metro: ['ride.mjs'],
