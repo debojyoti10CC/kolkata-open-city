@@ -530,6 +530,7 @@ kbd {
   display: grid;
   place-items: center;
   background: #120a08b8;
+  overflow: auto;
 }
 #pause > div {
   background: var(--paper);
@@ -555,6 +556,10 @@ kbd {
 }
 #pause .row > * {
   flex: 1;
+}
+/* the stick is already gentle */
+.touch #steerrow {
+  display: none;
 }
 #pause table {
   font-size: 0.94rem;

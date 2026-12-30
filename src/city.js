@@ -1905,7 +1905,8 @@ function lamps(scene, W) {
           !overDeck(x, z, 0.6) &&
           !M.wg.near(x, z, 1, T1).some(w => sd(x, z, w) < 0.45)
         ) {
-          L.push([x, z, Math.atan2(-dx * side, -dz * side), r.c]);
+          // the arm points along +z of the lamp, so turn that way from the kerb to the road
+          L.push([x, z, Math.atan2(dz * side, -dx * side), r.c]);
           if (prev && Math.hypot(prev[0] - x, prev[1] - z) < 60 && r.c >= 1)
             for (let k = 0; k < 4; k++) Wr.push([prev, [x, z], 5.7 + k * 0.28, 0.5 + hash(x, k) * 1.1]);
           prev = [x, z];

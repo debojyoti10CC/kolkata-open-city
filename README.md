@@ -38,7 +38,7 @@ Haru Kaku's 1962 yellow taxi goes to the scrapyard after this Puja unless someon
 | Shift             | Run                                                               |
 | H, C, R           | Horn, camera, back to the road                                    |
 | M                 | Map                                                               |
-| Esc               | Pause, time of day, rain, sound                                   |
+| Esc               | Pause, time of day, rain, sound, gentler steering                 |
 
 On a phone, use the stick on the left and the buttons on the right. A laptop or desktop with its own graphics chip looks best. Add `?q=low`, `?q=mid` or `?q=high` to the address to choose the detail level yourself.
 
