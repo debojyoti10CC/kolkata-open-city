@@ -371,7 +371,7 @@ export class Game {
     this.dhak = [];
     // eslint-disable-next-line no-unused-vars
     const dm = new THREE.Group();
-    for (const u of [-5.2, -3.6, 3.6]) {
+    for (const u of [-5.4, 5.4, 8.2]) {
       const p = mk(u, 11.6, { k: 1, top: '#c3203a', bot: '#f4f1e6', mode: 1 });
       this.dance.push(p);
       this.dhakDrum(p);

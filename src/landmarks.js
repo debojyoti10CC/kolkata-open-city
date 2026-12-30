@@ -13,7 +13,7 @@
 // U = shared shader values, n = night from 0 to 1. In loops a, b, s run over -1 and 1 for the two sides.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { M, BR, fromLL, inWater, inside, nearRoad, deckAt, segDist, FOOT as FILL } from './geo.js';
+import { M, BR, fromLL, inWater, inside, nearRoad, deckAt, floors, segDist, FOOT as FILL } from './geo.js';
 import { U } from './env.js';
 import { patch, bits } from './city.js';
 import { cv, tex } from './textures.js';
@@ -1551,6 +1551,30 @@ function pandal(scene) {
   };
   sp(0, 0, 12, 1.5);
   for (const a of [-1, 1]) for (const b of [-1, 1]) sp(a * 8, b * 7, 12, 0.72);
+  // ---- steps up to the floor between two low walls, and a rope in front of the goddess
+  const RUN = 2.1,
+    SW = 3.6;
+  for (let i = 1; i < 6; i++) {
+    const b = 10 + (5.5 - i) * 0.35;
+    K.box(iv, 0, 0, b, SW * 2, i / 6 - 0.03, 0.35);
+    K.box(tr, 0, i / 6 - 0.03, b + 0.015, SW * 2, 0.03, 0.38);
+  }
+  for (const s of [-1, 1]) {
+    K.box(iv, s * (SW + 0.2), 0, 10 + RUN / 2, 0.4, 1.1, RUN);
+    K.box(tr, s * (SW + 0.2), 1.1, 10 + RUN / 2, 0.5, 0.08, RUN + 0.1);
+  }
+  for (let i = 0; i < 10; i++) {
+    const a = -8.55 + i * 1.9;
+    K.cyl(gold, a, 1, -3.6, 0.16, 0.14, 0.05, 14);
+    K.cyl(gold, a, 1.05, -3.6, 0.03, 0.03, 0.85, 10);
+    K.add(gold, new THREE.SphereGeometry(0.055, 12, 8).translate(a, 1.93, -3.6));
+    if (i < 9) {
+      const p = [0, 0.25, 0.5, 0.75, 1].map(
+        u => new THREE.Vector3(a + u * 1.9, 1.84 - Math.sin(u * Math.PI) * 0.2, -3.6),
+      );
+      K.add(tr, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p), 12, 0.022, 6));
+    }
+  }
   // ---- marigolds: strings along the front and round the entrance
   const mg = [
       surf(new THREE.MeshStandardMaterial({ color: 0xe88a12, roughness: 0.8 }), SF.grass, { size: 0.5 }),
@@ -1605,13 +1629,23 @@ function pandal(scene) {
   const wl = (a, b, c2, d2) => {
     const p = W(a, b),
       q = W(c2, d2);
-    M.wall(p[0], p[1], q[0], q[1]);
+    return M.wall(p[0], p[1], q[0], q[1]);
   };
+  floors.push({ x, z, ry, w: 11, d: 10, h: 1, sw: SW, run: RUN });
   wl(-11, -10, -11, 10);
   wl(11, -10, 11, 10);
   wl(-11, -10, 11, -10);
-  wl(-11, 10, -4, 10);
-  wl(11, 10, 4, 10);
+  for (const s of [-1, 1]) {
+    // the front, the side of the gate, the cloth inside, and the low wall beside the steps
+    wl(s * 11, 10, s * 3.3, 10);
+    wl(s * 3.3, 10, s * 3.3, 8.3);
+    wl(s * 3.3, 8.3, s * 9.1, 8.3);
+    wl(s * 9.1, 8.3, s * 9.1, -8.5);
+    wl(s * (SW + 0.2), 10, s * (SW + 0.2), 10 + RUN).hi = 1.2;
+  }
+  wl(-9.1, -3.6, 9.1, -3.6).hi = 1.2;
+  // no cars up the steps
+  Object.assign(wl(-SW, 10 + RUN, SW, 10 + RUN), { car: 1, hi: 0.5 });
   const pl = new THREE.PointLight(0xffb060, 0, 26, 1.6);
   pl.position.set(0, 6.5, 2);
   G.add(pl);

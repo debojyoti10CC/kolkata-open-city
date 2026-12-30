@@ -46,12 +46,19 @@ for (const touch of [0, 1]) {
       return [K.g.p.x, K.g.p.z, e[0], e[2], -e[8], -e[10]];
     });
     await on();
-    // a slow machine draws few frames, so wait for real movement rather than for a fixed time
-    await p
-      .waitForFunction((x, z) => Math.hypot(K.g.p.x - x, K.g.p.z - z) > 0.4, { timeout: 15000 }, a[0], a[1])
-      .catch(() => {});
+    // a slow machine draws few frames, so wait for real movement rather than for a fixed time. Note the place at
+    // that very moment: the view swings round behind the walker, so a key held for longer walks in a circle
+    const far = await p
+      .waitForFunction(
+        (x, z) => Math.hypot(K.g.p.x - x, K.g.p.z - z) > 0.4 && [K.g.p.x, K.g.p.z],
+        { timeout: 15000 },
+        a[0],
+        a[1],
+      )
+      .then(h => h.jsonValue())
+      .catch(() => null);
     await off();
-    const c = await p.evaluate(() => [K.g.p.x, K.g.p.z]);
+    const c = far || (await p.evaluate(() => [K.g.p.x, K.g.p.z]));
     const dx = c[0] - a[0],
       dz = c[1] - a[1];
     const R = dx * a[2] + dz * a[3],
@@ -175,6 +182,47 @@ for (const touch of [0, 1]) {
     check('steering right turns right', c.steerRight);
     check('a speed breaker lifts the car', c.breaker.lift > 0.02, JSON.stringify(c.breaker));
     check('the numbers stay finite', !c.nan);
+    // ---- up the steps of the pandal, as far as the rope before the goddess, and out again. Then a car tries it
+    const f = await p.evaluate(() => {
+      const g = K.g,
+        P = K.L.pandal,
+        o = {};
+      g.paused = true;
+      // how far x, z is in front of the middle of the pandal
+      const v = q => +((q.x - P.x) * Math.sin(P.ry) + (q.z - P.z) * Math.cos(P.ry)).toFixed(2);
+      const go = (r, n) => {
+        let jump = 0;
+        g.p.yaw = g.p.r = r;
+        for (let i = 0; i < n; i++) {
+          const y = g.p.y;
+          g.p.walk(1 / 60, 0, 1, false);
+          jump = Math.max(jump, Math.abs(g.p.y - y));
+        }
+        return { v: v(g.p), y: +g.p.y.toFixed(2), jump: +jump.toFixed(3) };
+      };
+      g.p.leave();
+      [g.p.x, g.p.z] = P.front;
+      g.p.y = 0;
+      o.in = go(P.ry + Math.PI, 900);
+      o.out = go(P.ry, 600);
+      const C = g.taxi;
+      [C.x, C.z] = P.front;
+      C.y = C.vl = C.yr = C.st = 0;
+      C.h = P.ry + Math.PI / 2;
+      C.vf = 6;
+      for (let i = 0; i < 180; i++) C.step(1 / 60, 0.4, 0, 0);
+      o.car = { v: v(C), y: +C.y.toFixed(2) };
+      g.paused = false;
+      return o;
+    });
+    check('you walk up on to the floor of the pandal', f.in.y == 1 && f.in.jump < 0.1, JSON.stringify(f.in));
+    check('the rope keeps you from the goddess', f.in.v > -3.6 && f.in.v < -3, f.in.v);
+    check(
+      'and down the steps again',
+      f.out.y == 0 && f.out.v > 13 && f.out.jump < 0.1,
+      JSON.stringify(f.out),
+    );
+    check('a car stays outside', f.car.v > 12 && f.car.v < 18 && f.car.y == 0, JSON.stringify(f.car));
   }
   check('no errors on the page', !p.errors.length);
   await p.close();
