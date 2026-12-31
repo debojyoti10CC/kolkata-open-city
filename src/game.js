@@ -1918,7 +1918,7 @@ export class Game {
           c.body(dt);
         }
       }
-    // ---- traffic and people. mv is what walkers jump away from
+    // ---- traffic and people. mv is what walkers step away from
     const m = this.me();
     const obs = this.obs();
     this.tr.update(
@@ -1926,13 +1926,13 @@ export class Game {
       m.x,
       m.z,
       p.car || p.tram || p.metro ? obs : [...obs, { x: p.x, z: p.z, y: p.y, L: 0.8, W: 0.8 }],
+      this.crowd.w,
     );
     const mv = [
       // people in the street do not mind what drives on the flyover above them
-      ...this.tr.a.filter(a => a.y < 2).map(a => ({ x: a.x, z: a.z, v: a.sp, rad: a.d.W * 0.75 })),
-      ...this.cars
-        .filter(c => c.y < 2)
-        .map(c => ({ x: c.x, z: c.z, v: c.vf, rad: c.W * 0.9 + Math.abs(c.vf) * 0.06 })),
+      ...this.tr.a.filter(a => a.y < 2).map(a => ({ x: a.x, z: a.z, h: a.h, v: a.sp, L: a.d.L, W: a.d.W })),
+      ...this.tr.trams.flatMap(t => t.cars.map(c => ({ x: c.x, z: c.z, h: c.h, v: t.sp, L: c.L, W: c.W }))),
+      ...this.cars.filter(c => c.y < 2).map(c => ({ x: c.x, z: c.z, h: c.h, v: c.vf, L: c.L, W: c.W })),
     ];
     this.crowd.update(dt, m.x, m.z, mv);
     this.beats(dt);

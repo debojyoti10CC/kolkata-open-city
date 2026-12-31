@@ -7,6 +7,7 @@ const PARTS = {
   walk: ['walk.mjs'],
   feel: ['feel.mjs'],
   flyover: ['fly.mjs'],
+  people: ['people.mjs'],
   rides: ['side.mjs'],
   menu: ['menu.mjs'],
   metro: ['ride.mjs'],

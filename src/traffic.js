@@ -41,6 +41,7 @@ export class Traffic {
     this.i = 0;
     // pool: models waiting to be used again. jam: 1 is normal traffic, less is emptier
     this.trams = [];
+    this.walkers = [];
     this.pool = {};
     this.jam = 1;
   }
@@ -100,6 +101,8 @@ export class Traffic {
       };
       const [px, pz, h] = this.at(a);
       if (this.a.some(b => Math.hypot(b.x - px, b.z - pz) < 9)) continue;
+      // nor on top of somebody who crosses the road
+      if (this.walkers.some(p => Math.hypot(p.x - px, p.z - pz) < def(kind).L / 2 + 1)) continue;
       a.x = px;
       a.z = pz;
       a.y = a.tilt = 0;
@@ -200,9 +203,10 @@ export class Traffic {
   }
   /**
    * Moves all the traffic by dt seconds. x, z is where you are. obs is a list of things to stop for,
-   * each with x, z, L and W in metres.
+   * each with x, z, L and W in metres. walkers are the people in the street, who are given way too.
    */
-  update(dt, x, z, obs) {
+  update(dt, x, z, obs, walkers = []) {
+    this.walkers = walkers;
     // ---- keep the streets filled. New ones appear out of sight, except at the start
     const cap = Math.round(this.n * this.jam);
     let b = 2;
@@ -228,7 +232,7 @@ export class Traffic {
       }
       let blk = null;
       // chk(o): is o in the way? Then keep a gap
-      const chk = o => {
+      const chk = (o, L = o.L || 4, W = o.W || 1.7) => {
         // what is on a flyover does not stop what is under it
         if (Math.abs((o.y || 0) - a.y) > 2.5) return;
         const dx = o.x - a.x,
@@ -236,8 +240,8 @@ export class Traffic {
           f = dx * fx + dz * fz;
         if (f <= 0 || f > 16) return;
         const l = Math.abs(dx * fz - dz * fx);
-        const gap = f - a.d.L / 2 - (o.L || 4) / 2;
-        if (l < (a.d.W + (o.W || 1.7)) / 2 + 0.25 && gap < 9) {
+        const gap = f - a.d.L / 2 - L / 2;
+        if (l < (a.d.W + W) / 2 + 0.25 && gap < 9) {
           const v = Math.max(0, (gap - 1.6) * 1.1);
           if (v < lim) {
             lim = v;
@@ -254,6 +258,9 @@ export class Traffic {
       }
       for (const o of obs) chk(o);
       for (const t of this.trams) for (const c of t.cars) chk(c);
+      for (const w of walkers) chk(w, 0.5, 0.5);
+      // somebody who stands in the way of a waiting vehicle walks on
+      if (blk?.idle && a.sp < 0.4) blk.idle = false;
       // ---- stuck: after a while drive through other traffic, but only sound the horn at you
       a.ghost = Math.max(0, (a.ghost || 0) - dt);
       if (a.sp < 0.4 && blk) {
