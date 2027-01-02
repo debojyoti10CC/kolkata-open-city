@@ -13,17 +13,20 @@
 // U = shared shader values, n = night from 0 to 1. In loops a, b, s run over -1 and 1 for the two sides.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { M, BR, fromLL, inWater, inside, nearRoad, deckAt, segDist, FOOT as FILL } from './geo.js';
+import { M, BR, fromLL, inWater, inside, nearRoad, deckAt, floors, segDist, FOOT as FILL } from './geo.js';
 import { U } from './env.js';
-import { patch } from './city.js';
+import { patch, bits } from './city.js';
 import { cv, tex } from './textures.js';
+import { S as SF, surf, uvMaps } from './surface.js';
+import { mirrored } from './mirror.js';
+import { solid } from './glow.js';
 import { buildHistoric, historicLights, setNight, raise, pane, into } from './historic.js';
 /**
  * Shared landmark objects. howrah, victoria, durga, gates: 3D objects. minar, princep, setu, station: [x, z].
  * pandal: { x, z, ry heading, front and in: [x, z] outside and inside the gate, road: nearRoad() result }.
  * bulb, flood, glowIn, cloth, hwin: materials that landLights() makes brighter at night.
  */
-export const L = {};
+export const L = { pools: [] };
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 /**
  * Stone, plaster or painted steel with dirt, optional blocks and optional floodlighting.
@@ -40,7 +43,9 @@ export function stone(col, o = {}) {
     side: o.d ? THREE.DoubleSide : THREE.FrontSide,
   });
   m.color.multiplyScalar(0.6);
-  return patch(
+  // floodlit walls are lit from outside, though they are drawn with light of their own
+  if (o.up) m.defines.GLOW_NOT = '';
+  patch(
     m,
     s => {
       s.uniforms.noise = U.noise;
@@ -86,6 +91,8 @@ export function stone(col, o = {}) {
     },
     'st' + JSON.stringify([o.g, o.c, o.up, o.h, o.j]),
   );
+  // o.s: the surface. Without it iron is painted, blocks are cut stone and the rest is plastered
+  return surf(m, o.s ?? (o.m > 0.2 ? SF.paint : o.c ? SF.stone : SF.plaster));
 }
 /** Collects shapes by material, then builds one mesh per material. All methods but build() can be chained. */
 export class Kit {
@@ -203,8 +210,12 @@ const block = (x, z, w, d, ry) => {
   });
 };
 // ---- materials used by several landmarks
-const dark = new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.35 }),
-  gold = new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.85, roughness: 0.3 }),
+const dark = surf(new THREE.MeshStandardMaterial({ color: 0x14181a, roughness: 0.35 }), SF.paint, { a: 0.5 }),
+  gold = surf(
+    new THREE.MeshStandardMaterial({ color: 0xd9a441, metalness: 0.85, roughness: 0.3 }),
+    SF.metal,
+    { own: 1, a: 0.6 },
+  ),
   // eslint-disable-next-line no-unused-vars -- making a material uses up an id, which can change drawing order
   warm = new THREE.MeshStandardMaterial({ color: 0x2a2018, emissive: 0xffa94d, emissiveIntensity: 0 });
 const steelWarm = () => stone(0xb4bdc2, { r: 0.55, m: 0.35, g: 0.62, up: '1.5,.55,1.35', h: 140 });
@@ -305,6 +316,48 @@ function howrah(scene) {
     for (const z of [-W, W]) {
       K.box(con, u, -7, z, 11, 7.2, 8);
     }
+  // ---- close by: riveted plates, lacing between the flanges of the uprights, pickets of the railing
+  const f = small(BR.c[0], BR.c[1], Math.atan2(-BR.d[1], BR.d[0])),
+    paint = stone(0x9ea8ad, { r: 0.6, m: 0.3 });
+  for (const u of N) {
+    const b = Math.max(bot(u), 0),
+      tw = Math.abs(Math.abs(u) - half) < 1,
+      w = tw ? 3 : 1.1,
+      // half the depth of the upright
+      d = tw ? 1.2 : 0.5;
+    for (const z of [-W, W])
+      for (const e of [-1, 1]) {
+        const o = z + e * 0.9;
+        f(s, u, bot(u) - 0.4, o, 3.4, 2.7, 0.08);
+        for (let i = 0; i < 6; i++)
+          for (const k of [0, 1])
+            f(paint, u - 1.5 + i * 0.6, bot(u) - 0.2 + k * 2.1, o + e * 0.06, 0.13, 0.13, 0.06);
+        for (const k of [-1, 1]) f(paint, u + k * 0.35, bot(u) + 0.75, o + e * 0.06, 0.13, 0.13, 0.06);
+        const top1 = Math.min(top(u) - 1, 26);
+        for (let y = b + 3; y < top1; y += 1.5) {
+          f(paint, u, y, z + e * (d + 0.03), w + 0.12, 0.22, 0.07);
+          const g = Math.atan2(1.4, w);
+          f(
+            paint,
+            u,
+            y + 0.82,
+            z + e * (d + 0.03),
+            Math.hypot(1.4, w),
+            0.11,
+            0.05,
+            0,
+            ((y / 1.5) | 0) & 1 ? g : -g,
+          );
+          for (const k of [-1, 1]) f(paint, u + k * w * 0.42, y + 0.06, z + e * (d + 0.08), 0.1, 0.1, 0.05);
+        }
+        // shoes of the hangers on the deck, with bolts
+        if (Math.abs(u) <= half) f(s, u, 0, z + e * 0.3, 0.8, 0.5, 0.12);
+      }
+    // stiffeners along the edge of the deck
+    for (const z of [-12.35, 12.35]) f(paint, u, -2.1, z, 0.5, 1.8, 0.12);
+  }
+  for (const z of [-11.8, 11.8])
+    for (let u = -BR.len / 2 - 14; u < BR.len / 2 + 14; u += 0.4) f(rail, u, 0.12, z, 0.035, 1.02, 0.035);
   // ---- lights along the chord
   const bl = [];
   for (let i = 1; i < N.length; i++)
@@ -338,7 +391,11 @@ function victoria(scene) {
     // m: white marble, base: steps, br: bronze, wl: walls, sh: shaded recesses
     m = stone(0xf8f5ee, { r: 0.45, g: 0.88, c: 0.62, j: 0.95, up: '.95,.74,.46', h: 75 }),
     base = stone(0xe2dccf, { c: 0.7, g: 0.75, j: 0.85 }),
-    br = new THREE.MeshStandardMaterial({ color: 0x4d5f55, metalness: 0.55, roughness: 0.45 }),
+    br = surf(
+      new THREE.MeshStandardMaterial({ color: 0x4d5f55, metalness: 0.55, roughness: 0.45 }),
+      SF.metal,
+      { size: 1.4 },
+    ),
     y = 1.4,
     PI = Math.PI,
     wl = stone(0xeeeae2, { r: 0.5, g: 0.84, c: 0.62, j: 0.92, up: '1.05,.8,.48', h: 75 }),
@@ -632,6 +689,38 @@ function victoria(scene) {
   K.bar(br, V(0, y + 57.6, 0), V(0.9, y + 59.2, -0.9), 0.14);
   const g = K.build(scene, x, 0, z, vr);
   block(x, z, 115, 85, vr);
+  // ---- a low balustrade round the platform, open at the steps, with an urn every so often
+  const f = small(x, z, vr);
+  for (const b of [-1, 1]) {
+    const side = (len, put) => {
+      const n = Math.round(len / 0.55);
+      for (let i = 0; i <= n; i++) {
+        const u = -len / 2 + (i * len) / n;
+        if (i % 10) put(u, 1.55, 0.17, 0.62, 0.17);
+        else {
+          put(u, 1.4, 0.6, 1.1, 0.6);
+          put(u, 2.5, 0.75, 0.12, 0.75);
+          put(u, 2.62, 0.26, 0.2, 0.26);
+          put(u, 2.82, 0.52, 0.34, 0.52);
+          put(u, 3.16, 0.64, 0.08, 0.64);
+        }
+        for (const [y, w] of [
+          [1.4, 0.32],
+          [2.17, 0.36],
+        ])
+          put(u, y, len / n + 0.02, 0.15, w, 1);
+      }
+    };
+    // long sides, in two parts, then a short side
+    for (const a of [-1, 1])
+      side(43, (u, y, w, h, d) => {
+        // the corner towers and the pools stand clear of it
+        f(m, a * 34.6 + u, y, b * 41.4, w, h, d);
+      });
+    side(82, (u, y, w, h, d, along) =>
+      along ? f(m, b * 56.4, y, u, w, h, d, PI / 2) : f(m, b * 56.4, y, u, d, h, w),
+    );
+  }
   block(...at(0, 42.4), 26, 3.4, vr);
   block(...at(0, 43.8), 15, 5.6, vr);
   // ---- the Queen's statue
@@ -649,8 +738,11 @@ function victoria(scene) {
   Q.build(scene, q0[0], 0, q0[1], vr + PI);
   block(q0[0], q0[1], 7, 7, vr);
   // ---- pools with hedges
-  const pool = new THREE.MeshStandardMaterial({ color: 0x7d9aa0, roughness: 0.16, metalness: 0.25 }),
-    lf = stone(0x4d7a34, { g: 0.6 });
+  const pool = mirrored(new THREE.MeshStandardMaterial({ color: 0x4f6f70, roughness: 0.1 }), {
+      f0: 0.08,
+      ripple: 1,
+    }),
+    lf = stone(0x4d7a34, { g: 0.6, s: SF.grass });
   for (const [a, b, w, d] of [
     [-38, -84, 44, 40],
     [38, -84, 44, 40],
@@ -664,6 +756,8 @@ function victoria(scene) {
     p.rotation.y = vr;
     p.receiveShadow = true;
     scene.add(p);
+    L.pools.push(p);
+    L.poolY = 0.11;
     for (const s of [-1, 1]) {
       e.box(base, 0, 0, (s * d) / 2, w + 1.6, 0.5, 0.8);
       e.box(base, (s * w) / 2, 0, 0, 0.8, 0.5, d);
@@ -674,7 +768,7 @@ function victoria(scene) {
     block(q[0], q[1], w + 1.6, d + 1.6, vr);
   }
   // ---- paths
-  const pa = stone(0xc08d70, { g: 0.85 });
+  const pa = stone(0xc08d70, { g: 0.85, s: SF.paving });
   const pth = (a, b, w, d) => {
     const p = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, d), pa),
       q = at(a, b);
@@ -711,6 +805,34 @@ const stat = (k, m, x, y, z, s) => {
   k.cyl(m, x, y, z, 0.72 * s, 0.38 * s, 1.9 * s, 8);
   k.cyl(m, x, y + 1.8 * s, z, 0.46 * s, 0.34 * s, 0.85 * s, 8);
   k.add(m, new THREE.SphereGeometry(0.29 * s, 8, 6).translate(x, y + 2.95 * s, z));
+};
+// small boxes that are only drawn close by: material -> list, as bits() in city.js wants them
+const tiny = new Map();
+/**
+ * For fine detail on something that stands at x, z and is turned by ry, like Kit.build().
+ * Returns add(m, x, y, z, w, h, d, turn, tilt): a box in the object's own axes, y its underside.
+ * tilt lifts its +x end, in radians.
+ */
+export const small =
+  (x = 0, z = 0, ry = 0) =>
+  (m, a, y, b, w, h, d, turn = 0, tilt = 0) => {
+    const c = Math.cos(ry),
+      s = Math.sin(ry);
+    (tiny.get(m) || tiny.set(m, []).get(m)).push([
+      x + c * a + s * b,
+      z - s * a + c * b,
+      y,
+      w,
+      h,
+      d,
+      ry + turn,
+      tilt,
+    ]);
+  };
+/** Makes meshes of all small boxes collected so far. */
+const flush = (scene, far = 150) => {
+  for (const [m, l] of tiny) bits(scene, m, l, far);
+  tiny.clear();
 };
 /** Square block with a short drum on it, for the roofs of the portals. */
 const tomb = m => {
@@ -794,14 +916,34 @@ function minar(scene) {
   K.cyl(gold, 0, 47.4, 0, 0.1, 0.03, 1.4, 8);
   K.build(scene, x, 0, z);
   block(x, z, 11, 11, 0);
+  // ---- close by: teeth of the cornices, steps, panels and a door with studs
+  const f = small(x, z);
+  for (let q = 0; q < 4; q++) {
+    const a = q * 1.5708,
+      F = small(x, z, a);
+    for (let i = -9; i <= 9; i++) F(m, i * 0.4, 9.06, 4.02, 0.2, 0.24, 0.22);
+    for (let i = -5; i <= 5; i++) F(t, i * 0.55, 11.05, 3.25, 0.26, 0.2, 0.2);
+    for (let i = 0; i < 4; i++) F(t, 0, 0, 7.6 - i * 0.35, 4.4 - i * 0.3, 0.15 + i * 0.15, 0.4);
+    for (const k of [-1, 1]) F(t, k * 3.4, 1.2, 4.75, 0.5, 0.45, 0.5);
+  }
+  for (let i = 0; i < 36; i++) {
+    const a = (i / 36) * 6.2832;
+    f(m, Math.cos(a) * 2.8, 11.35, Math.sin(a) * 2.8, 0.18, 0.7, 0.18, -a);
+  }
   L.minar = [x, z];
 }
 /** Eden Gardens, the cricket stadium. */
 function eden(scene) {
   const [x, z] = fromLL(22.5646, 88.3433),
     K = new Kit(),
-    c = stone(0xcfcabf, { g: 0.6, r: 0.8 }),
-    st = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
+    c = stone(0xcfcabf, { g: 0.6, r: 0.8, s: SF.concrete }),
+    st = surf(
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }),
+      SF.paint,
+      { a: 0.5 },
+    ),
+    ir = surf(new THREE.MeshStandardMaterial({ color: 0x2d3b40, roughness: 0.6, metalness: 0.4 }), SF.paint),
+    F = small(x, z);
   // ---- two tiers of seats in blocks of colour. r0, h0: lower edge, r1, h1: upper edge
   const P = [],
     N = [],
@@ -841,6 +983,27 @@ function eden(scene) {
     K.box(c, rx * 113, 12, rz * 113, 0.6, 1.4, w + 0.4, -am);
     K.box(c, rx * 113, 25, rz * 113, 0.6, 2.4, w + 0.4, -am);
     if (i % 2) K.box(c, rx * 112, 0, rz * 112, 0.5, 12, w, -am);
+    // rows of seats
+    for (let q = 0; q < 2; q++)
+      for (let k = 0; k < 6; k++) {
+        const e = (k + 0.5) / 6,
+          R = q ? 92 + e * 20 : 76 + e * 17,
+          y = q ? 14 + e * 13 : 2 + e * 10;
+        K.box(c, rx * R, y - 0.1, rz * R, 0.35, 0.5, (R * 6.283) / n - 0.9, -am);
+      }
+    // outside, close by: fins between the pillars, ledges with their brackets, bars and a gate below
+    for (let k = -3; k <= 3; k++) {
+      const v = am + (k / 7) * (6.283 / n),
+        X = Math.cos(v) * 113.4,
+        Z = Math.sin(v) * 113.4 * 1.04;
+      F(c, X, 13.4, Z, 0.5, 11.6, 0.16, -am);
+      F(c, X, 11.6, Z, 0.5, 0.4, 0.3, -am);
+      F(ir, X, 0, Z, 0.09, i % 2 ? 0.9 : 5.2, 0.09, -am);
+    }
+    for (const y of i % 2 ? [0.85] : [0.4, 2.6, 5.1])
+      F(ir, rx * 113.4, y, rz * 113.4, 0.07, 0.1, w - 1.2, -am);
+    for (const y of [17, 21]) F(c, rx * 113.5, y, rz * 113.5, 0.7, 0.22, w - 1.2, -am);
+    F(ir, Math.cos(a) * 113.9, 0, Math.sin(a) * 113.9 * 1.04, 0.16, 25, 0.16, -am);
     M.wall(Math.cos(a) * 114 + x, Math.sin(a) * 118 + z, Math.cos(b) * 114 + x, Math.sin(b) * 118 + z);
   }
   const g = new THREE.BufferGeometry();
@@ -852,7 +1015,11 @@ function eden(scene) {
   // ---- roof
   const rf = new THREE.Mesh(
     new THREE.RingGeometry(88, 115, 72, 1).rotateX(-Math.PI / 2).scale(1, 1, 1.04),
-    new THREE.MeshStandardMaterial({ color: 0x9aa1a3, roughness: 0.5, side: THREE.DoubleSide }),
+    surf(
+      new THREE.MeshStandardMaterial({ color: 0x9aa1a3, roughness: 0.5, side: THREE.DoubleSide }),
+      SF.metal,
+      { size: 3 },
+    ),
   );
   rf.position.y = 30.5;
   rf.castShadow = true;
@@ -916,13 +1083,37 @@ function princep(scene) {
   for (let i = 0; i < 9; i++) for (const b of [-1, 1]) K.box(m, -14.4 + i * 3.6, 12.9, b * 6, 0.9, 0.5, 0.9);
   K.build(scene, x, 0, z, ry);
   for (const s of [-1, 1]) block(x + Math.cos(ry) * 19.4 * s, z - Math.sin(ry) * 19.4 * s, 7, 13.4, ry);
+  // ---- close by: flutes and bases of the columns, teeth under the roof, steps
+  const f = small(x, z, ry);
+  for (const b of [-1, 1]) {
+    for (let i = 0; i < 9; i++)
+      for (const o of [6, 3.4]) {
+        const X = -14.4 + i * 3.6;
+        f(m, X, 0.9, b * o, 1.5, 0.22, 1.5);
+        f(m, X, 1.12, b * o, 1.34, 0.12, 1.34, 0.785);
+        for (let k = 0; k < 12; k++) {
+          const a = k * 0.5236;
+          f(m, X + Math.cos(a) * 0.555, 1.3, b * o + Math.sin(a) * 0.555, 0.09, 7.5, 0.09, -a);
+        }
+        f(m, X, 8.55, b * o, 1.2, 0.12, 1.2, 0.785);
+      }
+    for (let i = 0; i <= 64; i++) f(m, -16 + i * 0.5, 11.35, b * 6.8, 0.26, 0.25, 0.24);
+    for (let i = 0; i <= 14; i++)
+      for (const s of [-1, 1]) f(m, s * 19.4 - 3.5 + i * 0.5, 11.25, b * 7, 0.26, 0.25, 0.24);
+    for (let i = 0; i < 3; i++) f(m, 0, 0, b * (7.7 + i * 0.4), 30, 0.68 - i * 0.22, 0.42);
+    // shoulders and corner stones of the arched ends
+    for (const s of [-1, 1])
+      for (let i = 0; i < 9; i++)
+        for (const e of [-1, 1])
+          f(m, s * 19.4 + e * 1.95, 0.95 + i * 0.72, b * 6.72, i & 1 ? 0.5 : 0.72, 0.6, 0.14);
+  }
   L.princep = [x, z];
 }
 /** Vidyasagar Setu, the cable-stayed bridge down the river. For the view only: nobody can drive on it. */
 function setu(scene) {
   const K = new Kit(),
     m = stone(0xd6d2c6, { g: 0.7, up: '.5,.7,1.2', h: 130 }),
-    cb = stone(0xe8d9a0, { r: 0.4, up: '1.1,.8,.4', h: 200 });
+    cb = stone(0xe8d9a0, { r: 0.4, up: '1.1,.8,.4', h: 200, s: SF.paint });
   // len: metres between the pylons. D: height of the deck
   const len = 457,
     ry = 0.22;
@@ -957,12 +1148,30 @@ function towers() {
 /** The Durga idol: the goddess, four figures beside her, the lion and the demon. Returns a group, about 6.5 m tall. */
 export function durga() {
   const K = new Kit(),
-    skin = new THREE.MeshStandardMaterial({ color: 0xf0b24a, roughness: 0.45 }),
-    red = new THREE.MeshStandardMaterial({ color: 0xb3122c, roughness: 0.6 }),
-    blk = new THREE.MeshStandardMaterial({ color: 0x0d0a0c, roughness: 0.6 }),
-    wh = new THREE.MeshStandardMaterial({ color: 0xf6f0e2, roughness: 0.7 }),
-    grn = new THREE.MeshStandardMaterial({ color: 0x3f7a44, roughness: 0.6 }),
-    ln = new THREE.MeshStandardMaterial({ color: 0xe8d8b0, roughness: 0.7 });
+    skin = surf(new THREE.MeshStandardMaterial({ color: 0xf0b24a, roughness: 0.45 }), SF.skin, {
+      own: 1,
+      size: 0.5,
+    }),
+    red = surf(new THREE.MeshStandardMaterial({ color: 0xb3122c, roughness: 0.6 }), SF.cloth, {
+      own: 1,
+      size: 0.4,
+    }),
+    blk = surf(new THREE.MeshStandardMaterial({ color: 0x0d0a0c, roughness: 0.6 }), SF.hair, {
+      own: 1,
+      size: 0.5,
+    }),
+    wh = surf(new THREE.MeshStandardMaterial({ color: 0xf6f0e2, roughness: 0.7 }), SF.cloth, {
+      own: 1,
+      size: 0.4,
+    }),
+    grn = surf(new THREE.MeshStandardMaterial({ color: 0x3f7a44, roughness: 0.6 }), SF.skin, {
+      own: 1,
+      size: 0.5,
+    }),
+    ln = surf(new THREE.MeshStandardMaterial({ color: 0xe8d8b0, roughness: 0.7 }), SF.skin, {
+      own: 1,
+      size: 0.5,
+    });
   // ---- chalchitra, the painted arch behind
   const [c, g] = cv(1024, 768);
   g.fillStyle = '#7d0f22';
@@ -989,7 +1198,7 @@ export function durga() {
     cg,
     new THREE.MeshStandardMaterial({
       map: ct,
-      roughness: 0.6,
+      ...uvMaps(c, { clamp: 1, n: 0.4, r: [0.75, 0.45] }),
       side: 2,
       emissive: 0xffffff,
       emissiveMap: ct,
@@ -1030,6 +1239,50 @@ export function durga() {
         new THREE.SphereGeometry(0.05, 6, 5).translate(Math.sin(a) * 0.42, 2.7 + Math.cos(a) * 0.42, -0.05),
       );
     }
+    // folds of the sari with a border, a longer necklace, earrings, brows, nose, jewels on the crown
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * 6.283;
+      T(
+        sari,
+        new THREE.CylinderGeometry(0.018, 0.04, 1.46, 5).rotateX(-0.19).translate(0, 0.75, 0.375).rotateY(a),
+      );
+    }
+    for (const [r, y] of [
+      [0.515, 0.07],
+      [0.5, 0.16],
+      [0.31, 1.98],
+    ])
+      T(gold, new THREE.TorusGeometry(r, 0.016, 5, 28).rotateX(1.571).translate(0, y, 0));
+    for (let i = 0; i <= 14; i++) {
+      const a = (i / 14) * Math.PI;
+      T(
+        gold,
+        new THREE.SphereGeometry(0.024, 6, 5).translate(Math.cos(a) * 0.19, 1.98 - Math.sin(a) * 0.32, 0.27),
+      );
+    }
+    T(red, new THREE.OctahedronGeometry(0.05).translate(0, 1.63, 0.29));
+    for (const s2 of [-1, 1]) {
+      T(gold, new THREE.TorusGeometry(0.05, 0.014, 5, 12).translate(s2 * 0.225, 2.28, 0.02));
+      T(gold, new THREE.ConeGeometry(0.03, 0.08, 6).translate(s2 * 0.225, 2.19, 0.02));
+      T(
+        blk,
+        new THREE.TorusGeometry(0.075, 0.009, 4, 10, 1.7).rotateZ(0.72).translate(s2 * 0.09, 2.405, 0.215),
+      );
+    }
+    T(face, new THREE.ConeGeometry(0.028, 0.11, 6).rotateX(-0.25).translate(0, 2.36, 0.228));
+    T(gold, new THREE.TorusGeometry(0.03, 0.006, 4, 12).translate(0.035, 2.325, 0.235));
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * 6.283;
+      T(
+        i & 1 ? red : grn,
+        new THREE.OctahedronGeometry(0.035).translate(Math.sin(a) * 0.3, 2.66, Math.cos(a) * 0.3 - 0.02),
+      );
+      T(
+        gold,
+        new THREE.ConeGeometry(0.035, 0.16, 5).translate(Math.sin(a) * 0.27, 2.75, Math.cos(a) * 0.27 - 0.02),
+      );
+    }
+    T(gold, new THREE.SphereGeometry(0.05, 8, 6).translate(0, 3.33, -0.02));
     // arms, left and right in turn. With more than two they fan out and hold things.
     for (let i = 0; i < arms; i++) {
       const s2 = i % 2 ? 1 : -1,
@@ -1052,6 +1305,14 @@ export function durga() {
       T(face, b(e, h, 0.06));
       T(gold, new THREE.SphereGeometry(0.085, 8, 6).translate(e.x, e.y, e.z));
       T(face, new THREE.SphereGeometry(0.075, 8, 6).translate(h.x, h.y, h.z));
+      // bangles
+      for (const q of [0.62, 0.72])
+        T(
+          q > 0.7 ? red : wh,
+          new THREE.TorusGeometry(0.062, 0.012, 5, 12)
+            .lookAt(h.clone().sub(e))
+            .translate(e.x + (h.x - e.x) * q, e.y + (h.y - e.y) * q, e.z + (h.z - e.z) * q),
+        );
       if (arms > 2) {
         const o = V(s2 * 0.25, 0.7, 0.1).normalize();
         T(
@@ -1075,20 +1336,46 @@ export function durga() {
   K.box(gold, 0, 0.6, 1.32, 9.6, 0.12, 0.06);
   K.box(gold, 0, 0.06, 1.32, 9.6, 0.12, 0.06);
   fig(0, 1.45, 0, 1.25, red, 10);
-  fig(-2, 0.7, 0.1, 0.92, new THREE.MeshStandardMaterial({ color: 0xd8447a, roughness: 0.6 }), 2);
+  fig(
+    -2,
+    0.7,
+    0.1,
+    0.92,
+    surf(new THREE.MeshStandardMaterial({ color: 0xd8447a, roughness: 0.6 }), SF.cloth, {
+      own: 1,
+      size: 0.4,
+    }),
+    2,
+  );
   fig(2, 0.7, 0.1, 0.92, wh, 2);
-  fig(3.6, 0.7, 0.2, 0.8, new THREE.MeshStandardMaterial({ color: 0x2f6fb5, roughness: 0.6 }), 2);
+  fig(
+    3.6,
+    0.7,
+    0.2,
+    0.8,
+    surf(new THREE.MeshStandardMaterial({ color: 0x2f6fb5, roughness: 0.6 }), SF.cloth, {
+      own: 1,
+      size: 0.4,
+    }),
+    2,
+  );
   fig(
     -3.6,
     0.7,
     0.2,
     0.78,
-    new THREE.MeshStandardMaterial({ color: 0xe0a030, roughness: 0.6 }),
+    surf(new THREE.MeshStandardMaterial({ color: 0xe0a030, roughness: 0.6 }), SF.cloth, {
+      own: 1,
+      size: 0.4,
+    }),
     2,
-    new THREE.MeshStandardMaterial({ color: 0xe8a39a, roughness: 0.5 }),
+    surf(new THREE.MeshStandardMaterial({ color: 0xe8a39a, roughness: 0.5 }), SF.skin, { own: 1, size: 0.5 }),
   );
   // ---- Ganesh's trunk and ears, the lion, the buffalo demon
-  const pk = new THREE.MeshStandardMaterial({ color: 0xe8a39a, roughness: 0.5 });
+  const pk = surf(new THREE.MeshStandardMaterial({ color: 0xe8a39a, roughness: 0.5 }), SF.skin, {
+    own: 1,
+    size: 0.5,
+  });
   for (let i = 0; i < 7; i++)
     K.add(
       pk,
@@ -1106,7 +1393,7 @@ export function durga() {
   K.add(ln, new THREE.SphereGeometry(0.42, 14, 10).scale(1.7, 0.95, 0.9).translate(-0.75, 1.25, 0.75));
   K.add(ln, new THREE.SphereGeometry(0.32, 12, 10).translate(-1.45, 1.62, 0.95));
   K.add(
-    new THREE.MeshStandardMaterial({ color: 0xa8622a, roughness: 0.9 }),
+    surf(new THREE.MeshStandardMaterial({ color: 0xa8622a, roughness: 0.9 }), SF.hair, { own: 1, size: 0.6 }),
     new THREE.SphereGeometry(0.42, 12, 10).scale(0.7, 1.1, 1).translate(-1.3, 1.62, 0.88),
   );
   for (const a of [-1.2, -0.35])
@@ -1116,6 +1403,39 @@ export function durga() {
   K.add(blk, new THREE.SphereGeometry(0.2, 10, 8).translate(1.33, 1.7, 0.98));
   K.add(grn, b2(V(1.2, 1.4, 1.1), V(1.75, 1.9, 1.2), 0.07));
   K.add(blk, new THREE.SphereGeometry(0.36, 10, 8).scale(1.5, 0.7, 0.8).translate(1.7, 0.98, 0.8));
+  // the lion's mane, ears, muzzle, paws and tail; the demon's horns; a row of lotus petals on the platform
+  const mn = surf(new THREE.MeshStandardMaterial({ color: 0x8f4f20, roughness: 0.9 }), SF.hair, {
+    own: 1,
+    size: 0.6,
+  });
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * 6.283;
+    K.add(
+      mn,
+      new THREE.ConeGeometry(0.09, 0.3, 5)
+        .rotateZ(-a)
+        .translate(-1.45 + Math.sin(a) * 0.36, 1.62 + Math.cos(a) * 0.36, 0.95),
+    );
+  }
+  K.add(ln, new THREE.SphereGeometry(0.15, 10, 8).scale(1.1, 0.8, 1).translate(-1.5, 1.53, 1.24));
+  K.add(blk, new THREE.SphereGeometry(0.045, 8, 6).translate(-1.51, 1.6, 1.38));
+  for (const s2 of [-1, 1]) {
+    K.add(blk, new THREE.SphereGeometry(0.035, 8, 6).translate(-1.47 + s2 * 0.12, 1.72, 1.23));
+    K.add(ln, new THREE.SphereGeometry(0.08, 8, 6).translate(-1.45 + s2 * 0.22, 1.9, 1));
+    K.add(
+      blk,
+      new THREE.TorusGeometry(0.22, 0.035, 6, 12, 2).rotateY(1.2).translate(2.05, 1.18, 0.8 + s2 * 0.2),
+    );
+  }
+  for (const a of [-1.2, -0.35])
+    K.add(ln, new THREE.SphereGeometry(0.13, 8, 6).scale(1, 0.6, 1.3).translate(a, 0.75, 1.02));
+  K.add(ln, b2(V(-0.1, 1.3, 0.7), V(0.25, 1.75, 0.55), 0.035));
+  K.add(mn, new THREE.SphereGeometry(0.09, 8, 6).translate(0.27, 1.8, 0.54));
+  for (let i = 0; i < 32; i++)
+    K.add(
+      i & 1 ? gold : wh,
+      new THREE.SphereGeometry(0.13, 8, 6).scale(0.9, 1.5, 0.35).translate(-4.65 + i * 0.3, 0.36, 1.31),
+    );
   const G = new THREE.Group();
   K.build(G);
   G.add(back);
@@ -1181,7 +1501,7 @@ function pandal(scene) {
   t.repeat.set(0.25, 0.25);
   const cl = new THREE.MeshStandardMaterial({
     map: t,
-    roughness: 0.9,
+    ...uvMaps(c, { n: 0.3, r: [0.95, 0.8], repeat: [0.25, 0.25] }),
     side: 2,
     emissive: 0xffffff,
     emissiveMap: t,
@@ -1231,7 +1551,71 @@ function pandal(scene) {
   };
   sp(0, 0, 12, 1.5);
   for (const a of [-1, 1]) for (const b of [-1, 1]) sp(a * 8, b * 7, 12, 0.72);
+  // ---- steps up to the floor between two low walls, and a rope in front of the goddess
+  const RUN = 2.1,
+    SW = 3.6;
+  for (let i = 1; i < 6; i++) {
+    const b = 10 + (5.5 - i) * 0.35;
+    K.box(iv, 0, 0, b, SW * 2, i / 6 - 0.03, 0.35);
+    K.box(tr, 0, i / 6 - 0.03, b + 0.015, SW * 2, 0.03, 0.38);
+  }
+  for (const s of [-1, 1]) {
+    K.box(iv, s * (SW + 0.2), 0, 10 + RUN / 2, 0.4, 1.1, RUN);
+    K.box(tr, s * (SW + 0.2), 1.1, 10 + RUN / 2, 0.5, 0.08, RUN + 0.1);
+  }
+  for (let i = 0; i < 10; i++) {
+    const a = -8.55 + i * 1.9;
+    K.cyl(gold, a, 1, -3.6, 0.16, 0.14, 0.05, 14);
+    K.cyl(gold, a, 1.05, -3.6, 0.03, 0.03, 0.85, 10);
+    K.add(gold, new THREE.SphereGeometry(0.055, 12, 8).translate(a, 1.93, -3.6));
+    if (i < 9) {
+      const p = [0, 0.25, 0.5, 0.75, 1].map(
+        u => new THREE.Vector3(a + u * 1.9, 1.84 - Math.sin(u * Math.PI) * 0.2, -3.6),
+      );
+      K.add(tr, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p), 12, 0.022, 6));
+    }
+  }
+  // ---- marigolds: strings along the front and round the entrance
+  const mg = [
+      surf(new THREE.MeshStandardMaterial({ color: 0xe88a12, roughness: 0.8 }), SF.grass, { size: 0.5 }),
+      surf(new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: 0.8 }), SF.grass, { size: 0.5 }),
+    ],
+    bead = (a, y, b, i) => K.add(mg[i & 1], new THREE.IcosahedronGeometry(0.1, 0).translate(a, y, b));
+  for (let s = 0; s < 8; s++)
+    for (let i = 0; i < 16; i++) {
+      const u = i / 15;
+      bead(-11 + (s + u) * 2.75, 9.9 - Math.sin(u * Math.PI) * 0.8, 10.75, i);
+    }
+  for (let s = 0; s < 11; s++)
+    for (let i = 0; i < 9; i++) bead(-3 + s * 0.6, 7.1 - i * 0.17 * (s & 1 ? 1 : 0.6), 10.25, i);
   const G = K.build(scene, x, 0, z, ry);
+  // ---- close by: bamboo with its lashings, mouldings and terracotta tiles of the front
+  const f = small(x, z, ry),
+    bam = surf(new THREE.MeshStandardMaterial({ color: 0xb08c4a, roughness: 0.7 }), SF.wood, { a: 0.6 }),
+    rope = surf(new THREE.MeshStandardMaterial({ color: 0x5b3b22, roughness: 0.95 }), SF.cloth, {
+      size: 0.2,
+    });
+  for (const s of [-1, 1]) {
+    for (let i = 0; i <= 9; i++) {
+      const b = -9 + i * 2;
+      f(bam, s * 10.75, 0, b, 0.11, 10, 0.11, 0.6);
+      for (const y of [2, 4.6, 7.2, 9.4]) f(rope, s * 10.75, y - 0.06, b, 0.17, 0.2, 0.17);
+      if (i < 9) f(bam, s * 10.86, 3.3, b + 1, 3.28, 0.09, 0.09, Math.PI / 2, i & 1 ? 0.915 : -0.915);
+    }
+    for (const y of [2, 4.6, 7.2, 9.4]) f(bam, s * 10.84, y, 0, 18.6, 0.1, 0.1, Math.PI / 2);
+    // rows of tiles beside the entrance
+    for (let i = 0; i < 6; i++)
+      for (let k = 0; k < 11; k++) {
+        f((i + k) & 1 ? tr : iv, s * 7.4 - 1.75 + i * 0.7, 1.5 + k * 0.78, 9.74, 0.56, 0.62, 0.1);
+        f(gold, s * 7.4 - 1.75 + i * 0.7, 1.72 + k * 0.78, 9.8, 0.2, 0.2, 0.06, 0, 0.785);
+      }
+    for (const o of [9.6, 5.2]) {
+      f(iv, s * o, 1, 10, 1.4, 0.35, 1.4);
+      for (const y of [3.2, 5.6, 8]) f(tr, s * o, y, 10, 1.05, 0.18, 1.05, 0.785);
+      f(iv, s * o, 9.6, 10, 1.4, 0.4, 1.4);
+    }
+  }
+  for (let i = 0; i < 46; i++) f(i & 1 ? tr : gold, -11.2 + i * 0.5, 9.72, 10.52, 0.3, 0.3, 0.2);
   // ---- the idol, collision walls, lamp inside
   const d = durga();
   d.position.set(0, 1, -6);
@@ -1245,13 +1629,23 @@ function pandal(scene) {
   const wl = (a, b, c2, d2) => {
     const p = W(a, b),
       q = W(c2, d2);
-    M.wall(p[0], p[1], q[0], q[1]);
+    return M.wall(p[0], p[1], q[0], q[1]);
   };
+  floors.push({ x, z, ry, w: 11, d: 10, h: 1, sw: SW, run: RUN });
   wl(-11, -10, -11, 10);
   wl(11, -10, 11, 10);
   wl(-11, -10, 11, -10);
-  wl(-11, 10, -4, 10);
-  wl(11, 10, 4, 10);
+  for (const s of [-1, 1]) {
+    // the front, the side of the gate, the cloth inside, and the low wall beside the steps
+    wl(s * 11, 10, s * 3.3, 10);
+    wl(s * 3.3, 10, s * 3.3, 8.3);
+    wl(s * 3.3, 8.3, s * 9.1, 8.3);
+    wl(s * 9.1, 8.3, s * 9.1, -8.5);
+    wl(s * (SW + 0.2), 10, s * (SW + 0.2), 10 + RUN).hi = 1.2;
+  }
+  wl(-9.1, -3.6, 9.1, -3.6).hi = 1.2;
+  // no cars up the steps
+  Object.assign(wl(-SW, 10 + RUN, SW, 10 + RUN), { car: 1, hi: 0.5 });
   const pl = new THREE.PointLight(0xffb060, 0, 26, 1.6);
   pl.position.set(0, 6.5, 2);
   G.add(pl);
@@ -1334,9 +1728,9 @@ function pandal(scene) {
  */
 export function flyovers(scene, decks = M.decks) {
   if (!decks?.length) return;
-  const con = stone(0xb3aea3, { g: 0.6 }),
-    tar = stone(0x5a5a60, { g: 0.82, r: 0.95 }),
-    white = stone(0xe6e2d6, { g: 0.85 }),
+  const con = stone(0xb3aea3, { g: 0.6, s: SF.concrete }),
+    tar = mirrored(stone(0x5a5a60, { g: 0.82, r: 0.95, s: SF.asphalt }), { wet: 1 }),
+    white = stone(0xe6e2d6, { g: 0.85, s: SF.concrete }),
     K = new Kit(),
     // flat faces by material: nine numbers for each triangle
     tri = new Map(),
@@ -1412,6 +1806,17 @@ export function flyovers(scene, decks = M.decks) {
       }
       return false;
     };
+    // a steel handrail on the barrier, joints across the deck, bearings on the pillars
+    const F = small(),
+      rl = (L.railM ||= surf(
+        new THREE.MeshStandardMaterial({ color: 0x7c878c, roughness: 0.45, metalness: 0.6 }),
+        SF.metal,
+        { a: 0.7 },
+      )),
+      jt = (L.jointM ||= surf(
+        new THREE.MeshStandardMaterial({ color: 0x2a2c2e, roughness: 0.6, metalness: 0.4 }),
+        SF.paint,
+      ));
     // pier: metres since the last pillar. run: metres from the start of the deck
     let pier = 1e9,
       run = 0;
@@ -1454,6 +1859,31 @@ export function flyovers(scene, decks = M.decks) {
           side,
         );
         if (!bar) continue;
+        {
+          const um = t * (hw + hi) * 0.5,
+            A = P(i - 1, um, a.y + top),
+            B = P(i, um, b.y + top),
+            d = Math.hypot(B.x - A.x, B.z - A.z),
+            yaw = Math.atan2(A.z - B.z, B.x - A.x),
+            n = Math.max(1, Math.round(d / 2.2));
+          for (const h of [0.22, 0.42])
+            F(
+              rl,
+              (A.x + B.x) / 2,
+              (A.y + B.y) / 2 + h,
+              (A.z + B.z) / 2,
+              d + 0.05,
+              0.06,
+              0.06,
+              yaw,
+              Math.atan2(B.y - A.y, d),
+            );
+          for (let k = 0; k < n; k++) {
+            const q = A.clone().lerp(B, (k + 0.5) / n);
+            F(rl, q.x, q.y - 0.02, q.z, 0.07, 0.48, 0.07, yaw);
+            F(rl, q.x, q.y - 0.02, q.z, 0.2, 0.04, 0.2, yaw);
+          }
+        }
         face(
           con,
           P(i - 1, t * hi, a.y),
@@ -1506,13 +1936,23 @@ export function flyovers(scene, decks = M.decks) {
       )
         continue;
       pier = 0;
-      const y = b.y - 0.9;
+      const y = b.y - 0.9,
+        yaw = Math.atan2(-cb.dz, cb.dx);
+      F(jt, b.x, b.y - 0.015, b.z, 0.32, 0.03, r.w - 0.7, yaw);
+      for (const u of [-0.3, -0.1, 0.1, 0.3]) {
+        const q = P(i, u * r.w, 0);
+        F(jt, q.x, y - 0.14, q.z, 0.7, 0.14, 0.5, yaw);
+      }
       if (on) K.bar(con, V(legs[0][0], y - 0.55, legs[0][1]), V(legs[1][0], y - 0.55, legs[1][1]), 1.2, 1.1);
       else K.box(con, b.x, y - 1, b.z, 1.5, 1, r.w * 0.72, Math.atan2(-cb.dz, cb.dx));
       for (const [x, z] of legs) {
         const rad = on ? 0.55 : 0.8,
           h = on ? 0.45 : 0.7;
         K.cyl(con, x, -0.3, z, rad, rad, y - 0.5, 12);
+        // collars, and a drain pipe with its clamps
+        for (const h2 of [0.0, y - 1.35]) F(con, x, h2, z, rad * 2.15, 0.28, rad * 2.15, yaw);
+        F(rl, x + rad * 0.95, 0.1, z, 0.13, y - 1, 0.13);
+        for (let h2 = 0.8; h2 < y - 1; h2 += 1.6) F(jt, x + rad * 0.95, h2, z, 0.2, 0.07, 0.2);
         M.wall(x - h, z, x + h, z).hi = y;
         M.wall(x, z - h, x, z + h).hi = y;
       }
@@ -1539,11 +1979,12 @@ export function flyovers(scene, decks = M.decks) {
     K.add(m, g);
   }
   K.build(scene);
+  flush(scene, 110);
 }
 /** Makes all landmarks. Call once, after loadMap() and before buildCity(). */
 export function buildLandmarks(scene) {
-  L.bulb = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  L.flood = new THREE.MeshBasicMaterial({ color: 0x8899a0, side: 2 });
+  L.bulb = solid(new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  L.flood = solid(new THREE.MeshBasicMaterial({ color: 0x8899a0, side: 2 }));
   L.glowIn = new THREE.MeshStandardMaterial({ color: 0x3a2412, emissive: 0xff9a3a, emissiveIntensity: 0 });
   howrah(scene);
   minar(scene);
@@ -1555,6 +1996,7 @@ export function buildLandmarks(scene) {
   setu(scene);
   towers(scene);
   pandal(scene);
+  flush(scene);
   flyovers(scene);
 }
 /** Lamps and floodlights follow U.night. Call every frame. */
@@ -1562,7 +2004,7 @@ export function landLights(puja) {
   const n = U.night.value,
     // eslint-disable-next-line no-unused-vars -- not used, safe to remove
     t = U.time.value;
-  L.bulb.color.setScalar(0.28 + n * 4.2);
+  L.bulb.color.setScalar(0.28 + n * 6);
   L.gates.material.color.setScalar(0.35 + n * 4);
   L.glowIn.emissiveIntensity = 0.4 + n * 3;
   L.cloth.emissiveIntensity = n * 0.3;

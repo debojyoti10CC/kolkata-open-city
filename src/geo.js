@@ -699,8 +699,30 @@ export function deckAt(x, z, y = 0, up = 0.8) {
   }
   return best;
 }
-/** Height in metres of the road under x, z for something at the height y: 0 in the street, more on a flyover. */
-export const deckY = (x, z, y = 0) => (M.fg.m.size ? deckAt(x, z, y)?.y || 0 : 0);
+/**
+ * Raised floors that you can walk on: { x, z the middle, ry heading, w half the width, d half the depth, h height,
+ * sw half the width of the steps, run how far the steps reach out in front }. Landmarks fill it.
+ */
+export const floors = [];
+/** Height in metres of the raised floor or its steps under x, z. 0 where there is none. */
+function floorY(x, z) {
+  for (const f of floors) {
+    const dx = x - f.x,
+      dz = z - f.z;
+    if (Math.abs(dx) + Math.abs(dz) > 2 * (f.w + f.d + f.run)) continue;
+    // u metres across the floor, v metres towards its front
+    const c = Math.cos(f.ry),
+      s = Math.sin(f.ry),
+      u = Math.abs(c * dx - s * dz),
+      v = s * dx + c * dz;
+    if (u <= f.w && Math.abs(v) <= f.d) return f.h;
+    // the steps count as a slope along their edges
+    if (u <= f.sw && v > f.d && v < f.d + f.run) return f.h * (1 - (v - f.d) / f.run);
+  }
+  return 0;
+}
+/** Height in metres of what is under x, z for something at the height y: 0 in the street, more on a flyover or a floor. */
+export const deckY = (x, z, y = 0) => Math.max(floorY(x, z), M.fg.m.size ? deckAt(x, z, y)?.y || 0 : 0);
 /** The flyover under x, z at about the height y, in the form that nearRoad gives. Null if there is none. */
 export function nearDeck(x, z, y) {
   const s = deckAt(x, z, y);
@@ -839,6 +861,7 @@ const wl = [];
 /**
  * Pushes a circle out of the walls. p is { x, z } and is changed; rad is its radius in metres.
  * y is the height it stands at: 0 in the street, more on a flyover, where other walls count.
+ * Walls with car set stop only vehicles: people, who are narrower than half a metre, go through.
  * Returns the direction it was pushed as [x, z], or null if it touched nothing.
  */
 export function collide(p, rad, y = 0) {
@@ -848,7 +871,7 @@ export function collide(p, rad, y = 0) {
   // twice, because leaving one wall can push into another
   for (let it = 0; it < 2; it++)
     for (const s of M.wg.near(p.x, p.z, rad, wl)) {
-      if (y <= s.lo || y >= s.hi) continue;
+      if (y <= s.lo || y >= s.hi || (s.car && rad < 0.5)) continue;
       const dx = s.bx - s.ax,
         dz = s.bz - s.az,
         L = dx * dx + dz * dz;

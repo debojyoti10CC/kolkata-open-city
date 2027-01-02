@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { M, loadOuter, addBuildings, markBlocked } from './geo.js';
 import { base, still, partSteps, dropPart, dropFrame } from './city.js';
 import { flyovers, stone } from './landmarks.js';
+import { S as SF } from './surface.js';
 import { drawOuter } from './ui.js';
 import { gate } from './newtown.js';
 // metres from a tile's side at which it is fetched, drawn and thrown away
@@ -55,7 +56,7 @@ function parapets(g) {
   const o = new THREE.Object3D(),
     m = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1, 1, 0.24).translate(0, 0.5, 0),
-      stone(0xb9b3a6, { g: 0.6 }),
+      stone(0xb9b3a6, { g: 0.6, s: SF.concrete }),
       M.par.length,
     );
   M.par.forEach(([ax, az, bx, bz], i) => {

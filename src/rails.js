@@ -13,6 +13,8 @@ import { M, nearRoad, onRoad, overDeck, segDist, inWater, hash } from './geo.js'
 import { patch } from './city.js';
 import { stone } from './landmarks.js';
 import { cv, tex } from './textures.js';
+import { S as SF, surf, uvMaps } from './surface.js';
+import { mirrored } from './mirror.js';
 /** Metres from the middle of a station to where its hall ends. */
 export const H = l => l.cars * 10 + 10;
 const cl = THREE.MathUtils.clamp,
@@ -86,6 +88,8 @@ const lit = o =>
     },
     'metro-lit',
   );
+/** The same with picture t laid on, and the relief and gloss that go with it. o: see uvMaps(). */
+const pic = (t, o) => lit({ map: t, ...uvMaps(t.image, o) });
 /** The names of all stations on one picture. cell(name) gives the corner of its field. */
 const CW = 512,
   CH = 102,
@@ -195,14 +199,17 @@ let MT;
 /** All materials of the metro. Made on first use. */
 export const mats = () =>
   (MT ||= {
-    con: stone(0xbdb8ac, { g: 0.6 }),
-    lit: lit({}),
-    two: lit({ side: THREE.DoubleSide, roughness: 0.5 }),
-    metal: lit({ roughness: 0.32, metalness: 0.55 }),
-    wall: lit({ map: wallTex(), roughness: 0.35 }),
-    floor: lit({ map: floorTex(), roughness: 0.38 }),
-    tun: lit({ map: tunTex(), roughness: 0.95 }),
-    sign: lit({ map: nameplates(), roughness: 0.5 }),
+    con: stone(0xbdb8ac, { g: 0.6, s: SF.concrete }),
+    lit: surf(lit({}), SF.coat, { own: 1 }),
+    two: surf(lit({ side: THREE.DoubleSide, roughness: 0.5 }), SF.coat, { own: 1 }),
+    metal: surf(lit({ roughness: 0.32, metalness: 0.55 }), SF.metal, { own: 1, a: 0.7 }),
+    wall: pic(wallTex(), { r: [0.75, 0.16] }),
+    floor: mirrored(surf(pic(floorTex(), { n: 0.5, r: [0.6, 0.3] }), SF.terrazzo, { n: 0.6 }), {
+      f0: 0.12,
+      bend: 0.03,
+    }),
+    tun: surf(pic(tunTex(), { r: [0.8, 0.95] }), SF.concrete),
+    sign: pic(nameplates(), { clamp: 1, n: 0.3, r: [0.3, 0.5] }),
     glass: lit({
       transparent: true,
       opacity: 0.2,
@@ -610,8 +617,97 @@ function station(S, l, q, s0, s1, W, neg) {
     });
     // names on both sides of a pillar, and a bench round its foot
     for (const k of [-1, 1]) S.board(q.n, x + k * (w + 0.02), 0, 3.35, 2.5, 0.5, [k, 0], under ? 0.12 : 0.05);
-    if (Math.round((x - q.s + h - 26) / 12) % 2 == 0)
+    if (Math.round((x - q.s + h - 26) / 12) % 2 == 0) {
       S.box('lit', x - 1.5, x + 1.5, -0.75, 0.75, 1.48, 1.56, '#7a4b2a', { g });
+      // legs, gaps between the boards, armrests
+      for (const e of [-1.35, 1.35])
+        for (const k of [-1, 1]) {
+          S.box('metal', x + e - 0.03, x + e + 0.03, k * 0.62 - 0.03, k * 0.62 + 0.03, 1.1, 1.48, '#6d7376', {
+            no: 'tb',
+            g,
+          });
+          S.box('metal', x + e - 0.02, x + e + 0.02, k * 0.62 - 0.13, k * 0.62 + 0.13, 1.76, 1.8, '#9ba1a4', {
+            g,
+          });
+          S.box(
+            'metal',
+            x + e - 0.02,
+            x + e + 0.02,
+            k * 0.74 - 0.02,
+            k * 0.74 + 0.02,
+            1.56,
+            1.76,
+            '#9ba1a4',
+            { no: 'tb', g },
+          );
+        }
+      for (const a of [-0.6, -0.45, 0.45, 0.6])
+        S.box('lit', x - 1.5, x + 1.5, a - 0.008, a + 0.008, 1.56, 1.563, '#2b190e', { no: 'b', g });
+    } else {
+      // two bins, a fire extinguisher and a box with a hose at the pillar
+      for (const k of [-1, 1]) {
+        S.box(
+          'lit',
+          x + k * 0.95 - 0.2,
+          x + k * 0.95 + 0.2,
+          -0.2,
+          0.2,
+          1.1,
+          1.85,
+          k > 0 ? '#1f6b3b' : '#23548f',
+          { g },
+        );
+        S.box('lit', x + k * 0.95 - 0.22, x + k * 0.95 + 0.22, -0.22, 0.22, 1.85, 1.92, '#22282b', { g });
+        S.box('lit', x + k * 0.95 - 0.13, x + k * 0.95 + 0.13, -0.225, 0.225, 1.72, 1.79, '#0e1112', { g });
+      }
+      S.box('lit', x - 0.08, x + 0.08, w, w + 0.17, 1.6, 2.1, '#b81f1a', { g });
+      S.box('lit', x - 0.03, x + 0.03, w + 0.05, w + 0.12, 2.1, 2.2, '#15181a', { g });
+      S.box('lit', x - 0.3, x + 0.3, -w - 0.14, -w, 1.5, 2.3, '#b81f1a', { g });
+      S.box('lit', x - 0.22, x + 0.22, -w - 0.15, -w - 0.14, 1.6, 2.2, '#e9ecee', { g });
+    }
+    // skirting and head of the pillar, frames of the lights with the rods that hold them, a clock, a loudspeaker
+    S.box('lit', x - w - 0.04, x + w + 0.04, -w - 0.04, w + 0.04, 1.1, 1.28, '#4a4f52', { no: 'b', g });
+    S.box('lit', x - w - 0.08, x + w + 0.08, -w - 0.08, w + 0.08, top - 0.5, top - 0.38, '#d9dcdd', { g });
+    for (const k of [-1, 1]) {
+      for (const e of [-0.13, 0.13])
+        S.box(
+          'metal',
+          x - 5.05,
+          x + 5.05,
+          k * 2.4 + e - 0.02,
+          k * 2.4 + e + 0.02,
+          top - 0.22,
+          top - 0.08,
+          '#8b9194',
+          { g },
+        );
+      for (const e of [-4, 0, 4])
+        S.box(
+          'metal',
+          x + e - 0.015,
+          x + e + 0.015,
+          k * 2.4 - 0.015,
+          k * 2.4 + 0.015,
+          top - 0.1,
+          top + (under ? 0.1 : 0.35),
+          '#8b9194',
+          { no: 'tb', g },
+        );
+      S.box('lit', x + 3.4, x + 3.6, k * 1.4 - 0.16, k * 1.4 + 0.16, top - 0.42, top - 0.12, '#d2d6d7', {
+        g,
+      });
+      S.box(
+        'metal',
+        x + 3.49,
+        x + 3.51,
+        k * 1.4 - 0.01,
+        k * 1.4 + 0.01,
+        top - 0.12,
+        top + (under ? 0.1 : 0.4),
+        '#8b9194',
+        { no: 'tb', g },
+      );
+    }
     for (const k of [-1, 1])
       S.box('lit', x - 5, x + 5, k * 2.4 - 0.09, k * 2.4 + 0.09, top - 0.2, top - 0.1, '#fff6e2', {
         g: under ? 5 : 0.1,
@@ -623,6 +719,13 @@ function station(S, l, q, s0, s1, W, neg) {
       for (const k of [-1, 1]) {
         const a = k * (W(x) - 0.04);
         S.board(q.n, x, a, under ? 3.55 : 2, 5, 1, [0, -k], under ? 0.14 : 0.05);
+        // its frame
+        const y = under ? 3.55 : 2,
+          fr = (x0, x1, h0, h1) => S.box('metal', x0, x1, a - 0.05, a + 0.05, h0, h1, '#c3c7c9', { g });
+        fr(x - 2.58, x + 2.58, y + 0.5, y + 0.58);
+        fr(x - 2.58, x + 2.58, y - 0.58, y - 0.5);
+        fr(x - 2.58, x - 2.5, y - 0.5, y + 0.5);
+        fr(x + 2.5, x + 2.58, y - 0.5, y + 0.5);
       }
   // ---- the way out at both ends
   for (const k of [-1, 1]) {
@@ -640,8 +743,22 @@ function station(S, l, q, s0, s1, W, neg) {
       S.box('lit', x - 4, x + 4, -1.8, 1.8, 1.1, 4.2, '#d8d4ca', { g });
       S.box('lit', x - k * 4.02 - 0.02, x - k * 4.02 + 0.02, -1.1, 1.1, 1.1, 3.4, '#14161a');
     }
-    for (const a of [-1.85, 1.85])
+    for (const a of [-1.85, 1.85]) {
       S.box('metal', x - 4.2, x + 3, a - 0.03, a + 0.03, 2, 2.08, '#d5d8d9', { g });
+      S.box('metal', x - 4.2, x + 3, a - 0.02, a + 0.02, 1.55, 1.6, '#d5d8d9', { g });
+      for (let i = 0; i <= 6; i++)
+        S.box(
+          'metal',
+          x - 4.2 + i * 1.2 - 0.025,
+          x - 4.2 + i * 1.2 + 0.025,
+          a - 0.025,
+          a + 0.025,
+          1.1,
+          2,
+          '#d5d8d9',
+          { no: 'tb', g },
+        );
+    }
     S.box('lit', x - k * 4.4 - 0.05, x - k * 4.4 + 0.05, -1.3, 1.3, 3.75, 4.35, '#0b5a33');
     S.board('Way out', x - k * 4.48, 0, 4.05, 2.5, 0.5, [-k, 0], 1.6);
   }
@@ -905,6 +1022,109 @@ export function coach() {
         });
     }
   }
+  // ---- fittings. in: boxes on the seats, by the windows and at the poles; out: frames, gear below, ribs on the roof
+  for (const k of [-1, 1]) {
+    const out = (x0, x1, h0, h1, c, d = 0.03, m = 'lit') =>
+      S.box(m, x0, x1, k > 0 ? HW : -HW - d, k > 0 ? HW + d : -HW, h0, h1, c, { no: k > 0 ? 'r' : 'l' });
+    for (const [a, b] of seg) {
+      // rubber round the windows, a gutter over them
+      for (const h of [1.93, 2.87]) out(a + 0.18, b - 0.18, h, h + 0.05, '#1c1e20');
+      for (const x of [a + 0.17, b - 0.22]) out(x, x + 0.05, 1.93, 2.92, '#1c1e20');
+      if (b - a < 3) continue;
+      // armrests, the gaps between the seats, legs, a notice over the window
+      for (let i = 0; i <= 6; i++) {
+        const x = a + 0.12 + ((b - a - 0.24) * i) / 6,
+          e = i % 6 == 0;
+        S.box(
+          'metal',
+          x - 0.015,
+          x + 0.015,
+          k * 1.12 - 0.23,
+          k * 1.12 + 0.23,
+          1.54,
+          e ? 1.86 : 1.552,
+          e ? '#c9cdcf' : '#173c68',
+          {
+            no: 'b',
+            g: 0.3,
+          },
+        );
+        if (i % 2 == 0)
+          S.box('metal', x - 0.03, x + 0.03, k * 1.2 - 0.03, k * 1.2 + 0.03, 1.1, 1.42, '#8d9396', {
+            no: 'tb',
+            g: 0.2,
+          });
+      }
+      for (const u of [0.27, 0.73]) {
+        const x = a + (b - a) * u;
+        S.box(
+          'lit',
+          x - 0.42,
+          x + 0.42,
+          k * (HW - 0.1) - 0.012,
+          k * (HW - 0.1) + 0.012,
+          2.98,
+          3.24,
+          u < 0.5 ? '#e7dcb6' : '#b9d3de',
+          { g: 0.4 },
+        );
+      }
+      // the triangles that people hold, below the straps
+      for (let x = a + 0.4; x < b - 0.2; x += 0.55)
+        S.box('metal', x - 0.055, x + 0.055, k * 0.72 - 0.012, k * 0.72 + 0.012, 2.72, 2.745, '#f1f1ee', {
+          g: 0.3,
+        });
+      for (const x of [a + 0.05, b - 0.05])
+        S.box('metal', x - 0.015, x + 0.015, k * 0.72 - 0.015, k * 0.72 + 0.015, 2.95, 3.3, '#d9dcdd', {
+          no: 'tb',
+          g: 0.3,
+        });
+    }
+    for (const x of DOORS) {
+      // rail and sill of the sliding doors, a lamp that warns when they close
+      out(x - 1.25, x + 1.25, 3.02, 3.1, '#8b9194', 0.05, 'metal');
+      out(x - 0.65, x + 0.65, 0.98, 1.08, '#9aa0a3', 0.07, 'metal');
+      out(x - 0.05, x + 0.05, 3.13, 3.2, '#e8a01c', 0.05);
+      for (const u of [-0.85, 0.85])
+        for (const h of [1.1, 3.25])
+          S.box('metal', x + u - 0.05, x + u + 0.05, k * 0.9 - 0.05, k * 0.9 + 0.05, h, h + 0.05, '#aeb3b5', {
+            g: 0.3,
+          });
+    }
+    // springs and axle boxes, boxes with switches and brakes, a pipe along the frame
+    for (const x of [-6.8, 6.8])
+      for (const u of [-1.05, 1.05]) {
+        S.box('lit', x + u - 0.16, x + u + 0.16, k * 1.1 - 0.05, k * 1.1 + 0.05, 0.3, 0.56, '#33363a');
+        for (const e of [-0.27, 0.27])
+          S.box(
+            'metal',
+            x + u + e - 0.05,
+            x + u + e + 0.05,
+            k * 1.1 - 0.05,
+            k * 1.1 + 0.05,
+            0.5,
+            0.78,
+            '#7b5a20',
+            { no: 'tb' },
+          );
+      }
+    for (const [x, w, h] of [
+      [-3.6, 0.7, 0.32],
+      [-1.8, 0.5, 0.4],
+      [0.2, 1, 0.28],
+      [2.6, 0.6, 0.36],
+    ])
+      S.box('lit', x - w, x + w, k * 1.18 - 0.16, k * 1.18 + 0.16, h, 0.8, '#3b4045', { no: 't' });
+    S.box('metal', -9.5, 9.5, k * 1.34 - 0.025, k * 1.34 + 0.025, 0.84, 0.89, '#7d8387', { no: 'e' });
+  }
+  for (let x = -9; x <= 9; x += 1.5)
+    if (Math.abs(Math.abs(x) - 4.8) > 1.6)
+      S.box('lit', x - 0.03, x + 0.03, -1.1, 1.1, 3.8, 3.885, '#b9bec0', { no: 'b' });
+  for (const x of [-4.8, 4.8])
+    for (let i = -4; i <= 4; i++)
+      S.box('lit', x + i * 0.3 - 0.06, x + i * 0.3 + 0.06, -0.6, 0.6, 4.02, 4.04, '#4b5054', { no: 'b' });
+  for (let x = -8.4; x <= 8.4; x += 2.4)
+    S.box('lit', x - 0.35, x + 0.35, -0.2, 0.2, 3.27, 3.3, '#5c6164', { no: 't', g: 0.2 });
   S.box('stripe', -9.75, 9.75, HW, HW + 0.012, 3.14, 3.3, '#ffffff', { no: 'r' });
   S.box('stripe', -9.75, 9.75, -HW - 0.012, -HW, 3.14, 3.3, '#ffffff', { no: 'l' });
   // ---- the ends, with a way through to the next coach

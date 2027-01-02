@@ -1,466 +1,318 @@
-// People: three bodies, dressed per person, walked by the vertex shader.
-// This keeps a crowd cheap: each body is one mesh, drawn many times with instancing, and
-// the graphics card moves the arms and legs.
+// People: three bodies, dressed per person, drawn many at a time. Shapes come from body.js, movement from gait.js;
+// here are their skin, silk, hair and the light on them.
 // Main exports: People (draws everybody) and Crowd (walkers on the footpaths).
 //
 // A person p has: x, y, z in metres; r heading in radians (0 is south); s size (1 is normal);
 //   k body: 0 man in shirt and trousers, 1 man in kurta and dhoti, 2 woman in a sari
 //   top, bot, skin colours; ph point in the stride; amp length of the stride, 0 stands still
-//   mode 0 normal, 1 waving an arm, 2 sitting; seed so that people do not move alike; vis drawn or not
+//   mode 0 normal, 1 talking or waving an arm, 2 sitting; seed so that people do not move alike; vis drawn or not
+//   hair: 'open' or 'plait' for a woman. wear: list of names in OPT of body.js. Both are random if left out
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { U } from './env.js';
 import { M, nearRoad, inFoot } from './geo.js';
 import { walkW } from './city.js';
-// Each corner of a body carries two numbers (attribute zb).
-//   zone, which picks the colour: 0 skin, 1 top, 2 bottom, 3 hair, 4 white, 5 dark, 6 red, 7 darker skin
-//   bone, which picks the movement: 0 body, 1 and 2 legs, 3 and 4 arms, 5 head, 6 sari skirt
-//   1 and 3 are on the person's right (x below 0), 2 and 4 on the left
-/** Writes zone z and bone b on every corner of the shape g. Returns the shape, ready to merge. */
-const tag = (g, z, b) => {
-  g = g.index ? g.toNonIndexed() : g;
-  g.deleteAttribute('uv');
-  const n = g.attributes.position.count;
-  const a = new Float32Array(n * 2);
-  for (let i = 0; i < n; i++) {
-    a[i * 2] = z;
-    a[i * 2 + 1] = b;
-  }
-  g.setAttribute('zb', new THREE.BufferAttribute(a, 2));
-  return g;
-};
-// low quality: true while the simple figures for far away are being made
-let LQ = false;
-/**
- * A tube through a list of ovals, bottom to top. N is the number of sides.
- * Each oval is [height, half width, half depth, z of its centre, x of its centre], in metres.
- */
-const ring = (st, N = 16) => {
-  if (LQ) {
-    N = N > 12 ? 8 : 5;
-    if (st.length > 4) st = st.filter((_, i) => i % 2 == 0 || i == st.length - 1);
-  }
-  const P = [],
-    I = [];
-  st.forEach(([y, rx, rz, cz = 0, cx = 0], k) => {
-    for (let i = 0; i < N; i++) {
-      const a = (i / N) * 6.283;
-      P.push(cx + Math.cos(a) * rx, y, cz + Math.sin(a) * rz);
-    }
-    if (k)
-      for (let i = 0; i < N; i++) {
-        const a = (k - 1) * N + i,
-          b = (k - 1) * N + ((i + 1) % N),
-          c = k * N + i,
-          d = k * N + ((i + 1) % N);
-        I.push(a, c, b, b, c, d);
-      }
-  });
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  g.setIndex(I);
-  g.computeVertexNormals();
-  return g;
-};
-/** A ball of radius r at x, y, z, stretched by sx, sy, sz. Tiny ones are left out of the far figures. */
-const sph = (r, x, y, z, sx = 1, sy = 1, sz = 1, n = 12) =>
-  LQ && r < 0.03
-    ? null
-    : LQ
-      ? new THREE.SphereGeometry(r, 6, 4).scale(sx, sy, sz).translate(x, y, z)
-      : new THREE.SphereGeometry(r, n, (n * 0.75) | 0).scale(sx, sy, sz).translate(x, y, z);
-/**
- * Builds one body, 1.75 m tall with its feet at 0 and facing +z. kind is 0, 1 or 2, as in p.k.
- * far=true gives a plain figure for people down the street.
- */
-function body(kind, far) {
-  LQ = !!far;
-  const o = [],
-    // W: a woman. A(shape, zone, bone) adds a part
-    W = kind == 2,
-    A = (g, z, b) => g && o.push(tag(g, z, b));
-  // ---- head: skull, nose, chin, ears, eyes, brows, lips, hair
-  A(
-    ring(
-      [
-        [1.4, 0.052, 0.055],
-        [1.47, 0.05, 0.054, 0.004],
-        [1.5, 0.056, 0.066, 0.012],
-        [1.525, 0.068, 0.086, 0.014],
-        [1.57, 0.08, 0.098, 0.008],
-        [1.62, 0.085, 0.103, 0.0],
-        [1.67, 0.082, 0.101, -0.004],
-        [1.715, 0.062, 0.08, -0.006],
-        [1.74, 0.03, 0.04, -0.006],
-        [1.748, 0.002, 0.002],
-      ],
-      20,
-    ),
-    0,
-    5,
-  );
-  A(sph(0.015, 0, 1.604, 0.108, 0.75, 2.1, 1.1), 0, 5);
-  A(sph(0.0215, 0, 1.58, 0.115, 1.05, 0.75, 0.95), 0, 5);
-  A(sph(0.03, 0, 1.513, 0.083, 1.1, 0.7, 0.7), 0, 5);
-  for (const s of [-1, 1]) {
-    A(sph(0.024, s * 0.086, 1.605, -0.005, 0.45, 1.25, 0.8), 0, 5);
-    A(sph(0.0145, s * 0.032, 1.625, 0.0895, 1.2, 0.55, 0.6), 4, 5);
-    A(sph(0.008, s * 0.032, 1.6255, 0.0968, 1, 0.95, 0.6), 5, 5);
-    A(sph(0.0165, s * 0.032, 1.633, 0.088, 1.2, 0.42, 0.62), 7, 5);
-    A(sph(0.018, s * 0.033, 1.648, 0.094, 1.25, 0.28, 0.5), 3, 5);
-  }
-  A(sph(0.024, 0, 1.5445, 0.0925, 1.0, 0.27, 0.5), W ? 6 : 7, 5);
-  A(sph(0.02, 0, 1.537, 0.092, 0.95, 0.32, 0.5), W ? 6 : 7, 5);
-  if (W) {
-    A(sph(0.098, 0, 1.655, -0.022, 0.98, 1.08, 1.08, 16), 3, 5);
-    A(sph(0.055, 0, 1.6, -0.13, 1.1, 1, 0.9), 3, 5);
-    A(sph(0.008, 0, 1.665, 0.104), 6, 5);
-  } else {
-    A(sph(0.095, 0, 1.672, -0.022, 1.0, 0.94, 1.1, 16), 3, 5);
-    // a moustache
-    if (kind == 0) A(sph(0.026, 0, 1.566, 0.1, 1.35, 0.3, 0.5), 3, 5);
-  }
-  // ---- top: long kurta, blouse or shirt
-  if (kind == 1)
-    A(
-      ring(
-        [
-          [0.62, 0.2, 0.155],
-          [0.8, 0.2, 0.15],
-          [0.95, 0.185, 0.135],
-          [1.1, 0.18, 0.125],
-          [1.25, 0.2, 0.125],
-          [1.34, 0.185, 0.11],
-          [1.4, 0.09, 0.07],
-          [1.42, 0.055, 0.055],
-        ],
-        20,
-      ),
-      1,
-      0,
-    );
-  else if (W)
-    A(
-      ring(
-        [
-          [1.0, 0.15, 0.115],
-          [1.08, 0.135, 0.105],
-          [1.2, 0.155, 0.125, 0.012],
-          [1.28, 0.165, 0.12, 0.01],
-          [1.35, 0.15, 0.095],
-          [1.4, 0.075, 0.06],
-          [1.41, 0.052, 0.05],
-        ],
-        20,
-      ),
-      1,
-      0,
-    );
-  else
-    A(
-      ring(
-        [
-          [0.86, 0.17, 0.13],
-          [0.95, 0.178, 0.13],
-          [1.08, 0.175, 0.12],
-          [1.22, 0.2, 0.125],
-          [1.33, 0.19, 0.11],
-          [1.385, 0.1, 0.075],
-          [1.41, 0.06, 0.06],
-        ],
-        20,
-      ),
-      1,
-      0,
-    );
-  // ---- legs and arms, one side at a time. b and a are the bones, x and X how far out they sit
-  for (const s of [-1, 1]) {
-    const b = s < 0 ? 1 : 2,
-      a = s < 0 ? 3 : 4,
-      x = s * 0.09;
-    // feet, then trousers or dhoti, then shoes
-    if (W) {
-      A(
-        ring(
-          [
-            [0.03, 0.05, 0.09, 0.03, x],
-            [0.07, 0.045, 0.06, 0, x],
-            [0.12, 0.04, 0.045, 0, x],
-          ],
-          10,
-        ),
-        0,
-        b,
-      );
-    } else {
-      A(
-        ring(
-          kind == 1
-            ? [
-                [0.5, 0.075, 0.08, 0, x],
-                [0.72, 0.095, 0.1, 0, x],
-                [0.9, 0.1, 0.11, 0, x],
-              ]
-            : [
-                [0.07, 0.062, 0.075, 0, x],
-                [0.3, 0.066, 0.078, 0, x],
-                [0.5, 0.074, 0.083, 0, x],
-                [0.72, 0.088, 0.1, 0, x],
-                [0.93, 0.092, 0.115, 0, x],
-              ],
-          12,
-        ),
-        2,
-        b,
-      );
-      if (kind == 1)
-        A(
-          ring(
-            [
-              [0.05, 0.05, 0.05, 0, x],
-              [0.25, 0.058, 0.062, 0, x],
-              [0.52, 0.062, 0.066, 0, x],
-            ],
-            10,
-          ),
-          4,
-          b,
-        );
-      A(
-        ring(
-          [
-            [0, 0.045, 0.1, 0.045, x],
-            [0.04, 0.05, 0.115, 0.04, x],
-            [0.08, 0.042, 0.07, 0.01, x],
-            [0.1, 0.02, 0.03, 0, x],
-          ],
-          12,
-        ),
-        5,
-        b,
-      );
-    }
-    // sleeve, lower arm, hand, and bangles
-    const X = s * 0.215;
-    A(
-      ring(
-        [
-          [1.08, 0.047, 0.05, 0, X],
-          [1.2, 0.05, 0.055, 0, X],
-          [1.31, 0.055, 0.06, 0, s * 0.198],
-          [1.36, 0.035, 0.045, 0, s * 0.17],
-        ],
-        10,
-      ),
-      1,
-      a,
-    );
-    A(
-      ring(
-        [
-          [0.83, 0.028, 0.03, 0.0, X],
-          [0.95, 0.034, 0.036, 0, X],
-          [1.1, 0.041, 0.043, 0, X],
-        ],
-        10,
-      ),
-      kind == 1 ? 1 : 0,
-      a,
-    );
-    A(sph(0.042, X, 0.78, 0.01, 0.62, 1.25, 0.95), 0, a);
-    if (W) A(new THREE.TorusGeometry(0.034, 0.008, 5, 12).rotateX(1.571).translate(X, 0.86, 0), 6, a);
-  }
-  // ---- sari: skirt, red border, then the loose end
-  if (W) {
-    A(
-      ring(
-        [
-          [0.05, 0.26, 0.24],
-          [0.09, 0.255, 0.235],
-          [0.4, 0.215, 0.2],
-          [0.75, 0.19, 0.17],
-          [0.92, 0.185, 0.15],
-          [1.02, 0.155, 0.12],
-        ],
-        22,
-      ),
-      2,
-      6,
-    );
-    A(
-      ring(
-        [
-          [0.045, 0.265, 0.245],
-          [0.11, 0.26, 0.24],
-        ],
-        22,
-      ),
-      6,
-      6,
-    ); // pallu over the shoulder
-    const P = [],
-      I = [];
-    const pth = [
-      [0.17, 0.98, 0.1],
-      [0.1, 1.12, 0.145],
-      [-0.02, 1.25, 0.15],
-      [-0.12, 1.375, 0.075],
-      [-0.15, 1.4, -0.03],
-      [-0.15, 1.28, -0.13],
-      [-0.14, 1.0, -0.165],
-      [-0.13, 0.72, -0.19],
-    ];
-    pth.forEach(([x, y, z], i) => {
-      const w = 0.095 + i * 0.004;
-      P.push(x - w * 0.75, y - w * 0.55, z, x + w * 0.75, y + w * 0.3, z);
-      if (i) {
-        const k = i * 2;
-        I.push(k - 2, k - 1, k, k, k - 1, k + 1);
-      }
-    });
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-    g.setIndex(I);
-    g.computeVertexNormals();
-    A(g, 2, 0);
-  }
-  return mergeGeometries(o);
-}
-// Shader code that moves the bones. pose() bends the knee and elbow first, then swings the whole limb.
-// aP is (ph, amp, mode, seed). cT, cB and cS are the colours of top, bottom and skin.
+import { S as SF, surf } from './surface.js';
+import { body, OPT } from './body.js';
+import { move, BONES } from './gait.js';
+// The bones of everybody, as a picture that the vertex shader reads: one row per person, three pixels per bone, then
+// one pixel with: parts they wear, how far the eyes are open, how silky the clothes are, how grey the hair is
+const WIDE = BONES * 3 + 1;
 const VS = `
-  attribute vec2 zb;
-  attribute vec4 aP;
-  attribute vec3 cT,cB,cS;
-  varying vec3 vC;
-  varying float vZ;
-  uniform float time;
-  mat3 rx(float a) {
-    float c=cos(a),s=sin(a);
-    return mat3(1.,0.,0.,0.,c,s,0.,-s,c);
-  }
-  mat3 rz(float a) {
-    float c=cos(a),s=sin(a);
-    return mat3(c,s,0.,-s,c,0.,0.,0.,1.);
+  attribute vec4 zb;
+  attribute vec3 zo;
+  attribute vec4 cT,cB,cS;
+  uniform highp sampler2D bones;
+  varying vec3 vC,vO,vR;
+  varying vec4 vI;
+  varying float vZ,vH;
+  vec4 bq(float i,int k) {
+    return texelFetch(bones,ivec2(int(i)*3+k,int(cS.w)),0);
   }
   void pose(inout vec3 p,inout vec3 n) {
-    float b=zb.y,ph=aP.x,amp=aP.y,mode=aP.z;
-    float s=sin(ph),sd=b==1.||b==4.?1.:-1.;
-    if(mode>1.5) {
-      // sit
-      if(b==1.||b==2.) {
-        if(p.y<.5) {
-          vec3 k=vec3(0.,.5,0.);
-        }
-        float up=smoothstep(.4,.6,p.y);
-        vec3 h=vec3(0.,.9,0.);
-        vec3 q=p-h;
-        mat3 r=rx(-1.45*step(0.,1.));
-        if(p.y>.5) {
-          p=r*q+h;
-          n=r*n;
-        } else {
-          vec3 kn=r*(vec3(0.,.5,0.)-h)+h;
-          p=kn+(p-vec3(0.,.5,0.));
-        }
-      }
-      if(b==3.||b==4.) {
-        vec3 h=vec3(0.,1.33,0.);
-        mat3 r=rx(-1.0);
-        p=r*(p-h)+h;
-        n=r*n;
-      }
-      p.y-=.42;
-      return;
-    }
-    if(b==1.||b==2.) {
-      float a=s*sd*.62*amp;
-      float kn=max(0.,-cos(ph)*sd)*1.05*amp;
-      if(p.y<.5) {
-        vec3 k=vec3(0.,.5,0.);
-        mat3 r=rx(kn);
-        p=r*(p-k)+k;
-        n=r*n;
-      }
-      vec3 h=vec3(0.,.92,0.);
-      mat3 r=rx(-a);
-      p=r*(p-h)+h;
-      n=r*n;
-    }
-    else if(b==3.||b==4.) {
-      float a=s*sd*-.5*amp;
-      float el=.18+.5*amp;
-      if(mode>.5&&b==4.) {
-        a=-1.1-.25*sin(time*3.+aP.w);
-        el=1.2+.3*sin(time*2.3+aP.w);
-      } else if(mode<.5&&amp<.05) {
-        a=-.05+.04*sin(time*1.3+aP.w);
-      }
-      if(p.y<1.09) {
-        vec3 k=vec3(0.,1.09,0.);
-        mat3 r=rx(-el);
-        p=r*(p-k)+k;
-        n=r*n;
-      }
-      vec3 h=vec3(0.,1.33,0.);
-      mat3 r=rx(a);
-      mat3 q=rz((b==4.?1.:-1.)*.07);
-      p=q*(r*(p-h))+h;
-      n=q*(r*n);
-    }
-    else if(b==6.) {
-      float d=1.-smoothstep(.05,.95,p.y);
-      p.z+=s*.10*amp*d;
-      p.x*=1.+.06*amp*d;
-      p.z*=1.+.25*amp*d*abs(s);
-    }
-    else if(b==5.) {
-      float t=.12*sin(time*.7+aP.w);
-      float c=cos(t),q=sin(t);
-      p.xz=mat2(c,-q,q,c)*p.xz;
-      n.xz=mat2(c,-q,q,c)*n.xz;
-    }
-    p.y+=abs(cos(ph))*.035*amp-.02*amp;
-    if(b!=1.&&b!=2.)p.y+=.004*sin(time*1.8+aP.w);
+    vec4 a=mix(bq(zb.y,0),bq(zb.z,0),zb.w),b=mix(bq(zb.y,1),bq(zb.z,1),zb.w),c=mix(bq(zb.y,2),bq(zb.z,2),zb.w);
+    // whoever does not wear spectacles, a beard and so on has them folded into one point inside the body
+    int w=int(texelFetch(bones,ivec2(${WIDE - 1},int(cS.w)),0).x+.5);
+    if(zo.x>.5&&((w>>int(zo.x+.5))&1)==0)p=vec3(0.,.95,0.);
+    vec4 q=vec4(p,1.);
+    p=vec3(dot(a,q),dot(b,q),dot(c,q));
+    n=normalize(vec3(dot(a.xyz,n),dot(b.xyz,n),dot(c.xyz,n)));
   }
 `;
-/** Puts the movement, and the colours, into a three.js material m. depth: this one draws the shadow. */
-const hook = (m, depth) => {
+// ---- what is painted on: q is the place on the standing figure, in metres
+const PAINT = `
+  // 1 where d is below 0, with an edge one pixel wide
+  float ink(float d) {
+    return clamp(.5-d/max(fwidth(d),.00012),0.,1.);
+  }
+  // eyes, brows, lips, cheeks. s: seed. wet: how much the spot shines
+  void face(vec3 q,vec3 skin,float s,float open,float grey,inout vec3 c,out float wet) {
+    wet=0.;
+    float x=abs(q.x),sx=q.x<0.?-1.:1.;
+    // ---- cheeks, warm and soft; the nose and the ears are a little redder too
+    float ch=exp(-dot(vec2(x-.043,q.y-1.583),vec2(x-.043,q.y-1.583))/.00042);
+    c=mix(c,skin*vec3(1.16,.78,.7),ch*(WOMAN>.5?.42:.2)+.16*exp(-dot(vec2(q.x,q.y-1.585),vec2(q.x,q.y-1.585))/.00016));
+    c*=1.+.05*smoothstep(1.64,1.69,q.y);
+    // ---- eye: an almond between the lids
+    vec2 e=vec2((x-.031)/.0142,q.y-1.627-(x-.031)*.13);
+    float k=max(0.,1.-e.x*e.x),up=.0061*pow(k,.6)*open,lo=-.0046*pow(k,.8);
+    if(WOMAN>.5)up*=1.08;
+    // the lid above the eye, with its fold, and the hollow around it
+    c*=1.-.16*exp(-pow((q.y-1.633)/.0095,2.)-pow((x-.031)/.0185,2.));
+    float fold=abs(e.y-(.0061*pow(k,.6)+.0032));
+    c*=1.-.42*(1.-smoothstep(.0002,.0012,fold))*step(.05,k)*smoothstep(1.25,.8,abs(e.x));
+    float in_=ink(e.y-up)*ink(lo-e.y)*step(abs(e.x),1.);
+    vec3 w=vec3(.6,.565,.53)*(.55+.45*smoothstep(up+.0005,up-.005,e.y));
+    w=mix(w,vec3(.62,.3,.25),smoothstep(.75,1.,abs(e.x))*.6);
+    // iris, pupil, and the window that shines in it. Both eyes look the same way
+    vec2 g=vec2(q.x-sx*.031-.0008*sin(s*7.),q.y-1.6275);
+    float r=length(g);
+    vec3 ir=mix(vec3(.085,.036,.014),vec3(.2,.09,.035),smoothstep(.0015,.0052,r)*(.6+.4*sin(atan(g.y,g.x)*23.)));
+    ir*=1.-.8*smoothstep(.0052,.0066,r);
+    w=mix(w,ir,ink(r-.0066));
+    w=mix(w,vec3(.004),ink(r-.0027));
+    w=mix(w,vec3(1.35),ink(length(g-vec2(.0018,.0022))-.00125)*.92);
+    w=mix(w,vec3(.5),ink(length(g-vec2(-.0019,-.0022))-.0008)*.5);
+    c=mix(c,w,in_);
+    wet=in_;
+    // lashes: a dark rim, longer at the outer corner. Kohl for women
+    float la=abs(e.y-up),lw=(WOMAN>.5?.0015:.0008)*(1.+.7*smoothstep(-.2,1.,e.x));
+    c=mix(c,vec3(.012,.008,.007),(1.-smoothstep(lw*.55,lw*1.25,la))*step(abs(e.x),WOMAN>.5?1.1:1.02)*.95);
+    if(WOMAN>.5)c=mix(c,vec3(.03,.018,.015),(1.-smoothstep(.0003,.0009,abs(e.y-lo)))*step(abs(e.x),1.)*.7);
+    // ---- brow, of single hairs
+    float bx=(x-.011)/.041,by=1.6445+.0062*sin(clamp(bx,0.,1.)*2.35)-.0016*bx,bw=(WOMAN>.5?.0030:.0046)*(1.-.6*bx*bx)*smoothstep(-.04,.12,bx);
+    float hair=.72+.28*sin((q.y*1.7+x*(1.1-bx))*2600.);
+    c=mix(c,mix(vec3(.014,.009,.007),vec3(.3),grey),(1.-smoothstep(.55,1.15,abs(q.y-by)/max(bw,.0001)))*step(0.,bx+.04)*step(bx,1.02)*hair*.93);
+    // ---- lips: a bow above, full below, a dark line between
+    float lx=x/(WOMAN>.5?.0215:.0225),m=max(0.,1.-lx*lx),ln=1.5492+.0014*lx*lx-.0006*cos(lx*5.);
+    float u=(WOMAN>.5?.0068:.0052)*pow(m,.7)*(1.-.22*exp(-pow(lx/.13,2.))),d=(WOMAN>.5?.0088:.0068)*pow(m,.62);
+    float li=smoothstep(.0008,-.0008,q.y-ln-u)*smoothstep(.001,-.001,ln-d-q.y)*step(lx,1.);
+    vec3 lip=WOMAN>.5?mix(skin*vec3(1.02,.5,.48),fract(s*3.7)>.5?vec3(.42,.035,.05):vec3(.46,.1,.1),.62):skin*vec3(.86,.6,.56);
+    lip*=1.+.12*sin(q.x*3200.)*smoothstep(.2,.9,m);
+    c=mix(c,lip,li*.9);
+    wet=max(wet,li*(WOMAN>.5?.55:.25));
+    c=mix(c,skin*vec3(.2,.09,.08),(1.-smoothstep(.0002,.0011,abs(q.y-ln)))*smoothstep(1.06,.92,lx)*.85);
+    // nostrils
+    c=mix(c,skin*.16,(1.-smoothstep(.55,1.1,length(vec2((x-.0068)/.0036,(q.y-1.5762)/.0019))))*.85);
+    #if WOMAN==1
+    // a red bindi, and vermilion in the parting of some
+    c=mix(c,vec3(.5,.012,.02),ink(length(q.xy-vec2(0.,1.6655))-.0042));
+    #else
+    // the shadow of a shaved beard
+    float sh=smoothstep(1.575,1.555,q.y)*smoothstep(.02,.06,length(vec2(q.x,(q.y-1.549)*1.4))+.02);
+    c=mix(c,skin*vec3(.62,.63,.68),sh*.34);
+    #endif
+  }
+  // a woven border, and small flowers of gold thread. Returns how much of it is gold
+  float zari(vec3 q,float s,inout vec3 c) {
+    float g=0.;
+    #if WOMAN==1
+    if(vZ>1.5) {
+      float hang=smoothstep(.02,-.02,q.z+.05)*step(.0,q.x)*step(q.y,1.36);
+      float a=atan(q.x,q.z),edge=q.y;
+      vec3 bc=fract(s*5.3)>.45?vec3(.5,.02,.03):c*.35;
+      float px=fwidth(q.y);
+      // hem of the skirt
+      float b=smoothstep(.118+px,.118-px,edge);
+      // both long sides of the pallu, and its end
+      if(vO.z>.001) {
+        float e=vO.z;
+        b=max(b,smoothstep(.1,.085,min(e,1.-e)));
+        b=max(b,smoothstep(.66,.64,q.y));
+        edge=min(min(e,1.-e)*.6,.2);
+      }
+      c=mix(c,bc,b);
+      float l=max(1.-smoothstep(.004,.006,abs(edge-.1)),1.-smoothstep(.003,.005,abs(edge-.045)));
+      float t=smoothstep(.25,.6,sin((vO.z>.001?q.y*150.:a*70.))*.5+.5)*(1.-smoothstep(.016,.02,abs(edge-.072)));
+      g=max(l,t)*b;
+      // flowers, in rows
+      vec2 f=vec2(a*2.86+floor(q.y*17.)*.5,q.y*17.),i=fract(f)-.5;
+      float d=length(i*vec2(1.05,1.))-(.1+.045*cos(atan(i.y,i.x)*5.));
+      g=max(g,(1.-b)*(1.-smoothstep(0.,.03+fwidth(f.y),d))*step(.35,fract(s*9.1))*.9);
+      g*=1.-smoothstep(.006,.02,px);
+    }
+    #else
+    // a silk kurta has thread work round the buttons
+    if(vI.z>.5&&vZ<1.5) {
+      float x=abs(q.x),in_=step(1.17,q.y)*step(0.,q.z);
+      g=in_*(1.-smoothstep(.002,.004,abs(x-.03)))+in_*step(x,.03)*step(.0155,x)*smoothstep(.2,.6,sin(q.y*520.)*sin(x*900.));
+      g=max(g,(1.-smoothstep(.002,.004,abs(q.y-.62)))*step(q.y,.7));
+      g*=.8*(1.-smoothstep(.002,.008,fwidth(q.y)));
+    }
+    #endif
+    c=mix(c,vec3(.78,.5,.15),g);
+    return g;
+  }
+`;
+// ---- light. three.js calls RE_Direct once for every lamp and for the sun
+const LIGHT = `
+  float pSkin=0.,pSilk=0.,pHair=0.,pThin=0.,pFace=0.;
+  vec3 pUp=vec3(0.,1.,0.),pTint=vec3(1.);
+  void RE_Person(const in IncidentLight l,const in vec3 gp,const in vec3 n,const in vec3 v,const in vec3 cn,const in PhysicalMaterial m,inout ReflectedLight r) {
+    RE_Direct_Physical(l,gp,n,v,cn,m,r);
+    float nl=dot(n,l.direction),nv=max(dot(n,v),0.);
+    vec3 h=normalize(l.direction+v);
+    if(pSkin>.5) {
+      // light enters the skin and comes out a little further on, red the furthest: the edge of a shadow turns soft and
+      // warm. w is how far each colour gets round the corner
+      vec3 w=vec3(.46,.19,.09),d=clamp((nl+w)/(1.+w),0.,1.);
+      d=d*d*(3.-2.*d)*.35+d*.65;
+      r.directDiffuse+=l.color*(d/(1.+w*.45)-max(nl,0.))*BRDF_Lambert(m.diffuseContribution);
+      // and straight through ears, nose and fingers when the light is behind them
+      float t=pow(max(dot(v,-normalize(l.direction+n*.4)),0.),3.);
+      r.directDiffuse+=l.color*t*pThin*vec3(1.,.2,.08)*.5*m.diffuseContribution;
+      // a faint oily film over the soft shine
+      r.directSpecular+=l.color*max(nl,0.)*pow(max(dot(n,h),0.),60.)*.03;
+    }
+    if(pSilk>.01) {
+      // threads shine across their length. Warp and weft have different colours, so silk changes as it moves
+      vec3 a=normalize(cross(n,pUp)+vec3(1e-4)),b=cross(a,n);
+      float ta=dot(a,h),tb=dot(b,h),q=smoothstep(-.15,.5,nl);
+      float s1=pow(max(1.-tb*tb,0.),34.),s2=pow(max(1.-ta*ta,0.),12.);
+      vec3 c1=mix(pTint*1.3,vec3(1.,.95,.86),.1),c2=pTint.gbr*.35+pTint*.65;
+      r.directSpecular+=l.color*q*pSilk*(c1*s1*.085+c2*s2*.04+c1*pow(1.-nv,3.)*.03);
+    }
+    if(pHair>.5) {
+      // two bands of shine along the strands: a sharp white one, and a wide brown one further down
+      vec3 t=normalize(pUp-n*dot(pUp,n)+vec3(1e-4)),t1=normalize(t+n*(.12+pTint.x)),t2=normalize(t-n*(.14-pTint.x));
+      float a=dot(t1,h),b=dot(t2,h),q=smoothstep(-.3,.6,nl);
+      r.directSpecular+=l.color*q*(vec3(.95,.97,1.)*pow(max(1.-a*a,0.),130.)*.055+vec3(.5,.3,.18)*pow(max(1.-b*b,0.),26.)*.06);
+    }
+    // the sun from behind draws a bright line round shoulders and hair
+    float back=max(-dot(l.direction,v),0.);
+    r.directSpecular+=l.color*back*pow(1.-nv,3.5)*smoothstep(-.4,.3,nl)*(pHair>.5?vec3(.3,.2,.12):.025+.6*m.diffuseContribution);
+  }
+  #undef RE_Direct
+  #define RE_Direct RE_Person
+`;
+const KEY = `
+  {
+    // Portrait light, as a photographer sets it up. A soft key from the front, high on one side, so that faces always
+    // read; and a rim from behind on the other side, so that people stand out from the street.
+    // Both are as bright as the light that is there: nothing glows in the dark
+    vec3 L=vec3(.299,.587,.114);
+    float amb=dot(irradiance,L);
+    #if defined(USE_ENVMAP)&&defined(STANDARD)
+    amb+=dot(iblIrradiance,L);
+    #endif
+    amb+=.035;
+    // faces never quite vanish in the night
+    float fa=max(amb,.12);
+    vec3 n=normal,v=normalize(vViewPosition),k=normalize(vec3(-.5,.52,.72)),b=normalize(vec3(.62,.38,-.68));
+    float kd=dot(n,k),nv=max(dot(n,v),0.);
+    vec3 w=pSkin>.5?vec3(.55,.42,.36):vec3(.3);
+    vec3 soft=clamp((vec3(kd)+w)/(1.+w),0.,1.);
+    reflectedLight.indirectDiffuse+=(pSkin>.5?fa:amb)*vec3(1.08,1.,.9)*(soft*soft-.16)*(pFace>.5?.52:pSkin>.5?.36:.2)*BRDF_Lambert(material.diffuseContribution);
+    if(pSkin>.5)reflectedLight.indirectSpecular+=amb*vec3(1.,.97,.92)*pow(max(dot(n,normalize(k+v)),0.),22.)*.012;
+    float rim=smoothstep(.35,1.,1.-nv)*smoothstep(-.25,.7,dot(n,b)+.12);
+    reflectedLight.indirectSpecular+=amb*rim*(pHair>.5?vec3(.1,.085,.075):mix(vec3(.05),material.diffuseContribution*.5+.03,.7))*vec3(1.05,1.,.93);
+    if(pSilk>.01) {
+      // the whole sky is a lamp too: silk catches it in soft bands along its folds
+      vec3 a=normalize(cross(n,pUp)+vec3(1e-4)),c=cross(a,n),h=normalize(k+v);
+      float t=dot(c,h);
+      reflectedLight.indirectSpecular+=amb*pSilk*mix(pTint*1.5,vec3(1.),.1)*(pow(max(1.-t*t,0.),14.)*.085*smoothstep(-.3,.6,kd)+pow(1.-nv,2.5)*.05);
+    }
+  }
+`;
+// the surface of each zone, as shader code
+const ZONE = `vZ<.5||(vZ>6.5&&vZ<7.5)?${SF.skin}.:vZ<2.5?${SF.cloth}.:vZ<3.5?${SF.hair}.:vZ<4.5?${SF.cloth}.:vZ>7.5&&vZ<8.5?${SF.metal}.:${SF.rubber}.`;
+/** Puts bones, colours and light into a three.js material m. bones: the picture. woman: 0 or 1. depth: for shadows. */
+const hook = (m, bones, woman, depth) => {
   m.onBeforeCompile = s => {
-    s.uniforms.time = U.time;
+    s.uniforms.bones = { value: bones };
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + VS);
-    if (depth)
+    if (depth) {
       s.vertexShader = s.vertexShader.replace(
         '#include <begin_vertex>',
-        'vec3 transformed=position,nn=vec3(0.);pose(transformed,nn);',
+        'vec3 transformed=position,nn=vec3(0.,1.,0.);pose(transformed,nn);',
       );
-    else {
-      s.vertexShader = s.vertexShader
-        .replace(
-          '#include <beginnormal_vertex>',
-          'vec3 objectNormal=normal;vec3 pp=position;pose(pp,objectNormal);',
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `
-            vec3 transformed=pp;
-            vZ=zb.x;
-            vC=zb.x>6.5?cS*vec3(.62,.46,.44):zb.x<.5?cS:zb.x<1.5?cT:zb.x<2.5?cB:zb.x<3.5?vec3(.018,.014,.013):zb.x<4.5?vec3(.75,.73,.68):zb.x<5.5?vec3(.04,.035,.03):vec3(.55,.03,.03);
-          `,
-        );
-      s.fragmentShader = s.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vC;varying float vZ;')
-        .replace('#include <map_fragment>', 'diffuseColor.rgb=vC;')
-        .replace(
-          '#include <opaque_fragment>',
-          `
-            if(vZ<.5)outgoingLight+=vC*vec3(.9,.35,.2)*.10*pow(1.-max(dot(normal,normalize(vViewPosition)),0.),2.);
-            #include <opaque_fragment>
-          `,
-        );
+      return;
     }
+    s.vertexShader = s.vertexShader
+      .replace(
+        '#include <beginnormal_vertex>',
+        'vec3 objectNormal=normal;vec3 pp=position;pose(pp,objectNormal);',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `
+          vec3 transformed=pp;
+          vZ=zb.x;
+          vO=zo;
+          vR=position;
+          vI=vec4(cT.w,texelFetch(bones,ivec2(${WIDE - 1},int(cS.w)),0).yzw);
+          // 1 on the head, so that nothing else gets a face
+          vH=zb.y==2.&&zb.z==2.?1.:0.;
+          vec3 hr=mix(vec3(.02,.013,.01),vec3(.36,.35,.34),vI.w);
+          vC=zb.x>9.5?vec3(.42,.2,.07):zb.x>8.5?vec3(.03):zb.x>7.5?vec3(.78,.5,.15):zb.x>6.5?cS.rgb*vec3(.62,.46,.44):zb.x<.5?cS.rgb:zb.x<1.5?cT.rgb:zb.x<2.5?cB.rgb:zb.x<3.5?hr:zb.x<4.5?vec3(.75,.73,.68):zb.x<5.5?vec3(.05,.038,.03):vec3(.55,.03,.03);
+        `,
+      );
+    s.fragmentShader = s.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\n#define WOMAN ${woman}\nvarying vec3 vC,vO,vR;varying vec4 vI;varying float vZ,vH;float pGold,pWet;${PAINT.replace(/WOMAN>\.5/g, 'WOMAN==1')}`,
+      )
+      .replace(
+        '#include <lights_physical_pars_fragment>',
+        '#include <lights_physical_pars_fragment>\n' + LIGHT,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `
+          vec3 pc=vC;
+          pGold=0.;
+          pWet=0.;
+          if(vZ<.5) {
+            pSkin=1.;
+            pThin=vO.z;
+            if(vH>.5&&vR.z>.03) {
+              pFace=1.;
+              face(vR,vC,vI.x,vI.y,vI.w,pc,pWet);
+              pSkin=1.-step(.6,pWet);
+            }
+          } else if(vZ<2.5) {
+            pGold=zari(vR,vI.x,pc);
+            pSilk=vI.z*(1.-pGold)*(WOMAN==1&&vZ<1.5?.6:1.);
+            #if WOMAN==0
+            if(vZ>1.5)pSilk=0.;
+            #endif
+            pTint=pc;
+          } else if(vZ<3.5) {
+            pHair=1.;
+            // strands: they run down from the crown
+            float a=vR.y>1.62?atan(vR.x,-vR.z+.02)*34.:vR.x*620.+sin(vR.y*21.)*3.;
+            float f=sin(a)*.5+sin(a*2.7+1.3)*.3+sin(a*6.1+vR.y*30.)*.2;
+            pc*=1.+.55*f;
+            pTint=vec3(f*.07);
+          } else if(vZ>7.5&&vZ<8.5)pGold=1.;
+          pc*=mix(1.,vO.y,.55);
+          diffuseColor.rgb=pc;
+        `,
+      )
+      // skin, hair, shoes and gold take the light differently from cloth
+      .replace(
+        '#include <roughnessmap_fragment>',
+        'float roughnessFactor=vZ<.5||(vZ>6.5&&vZ<7.5)?mix(.5,pWet>.7?.06:.3,pWet):vZ<2.5?mix(mix(.88,.5,pSilk),.34,pGold):vZ<3.5?.55:vZ<4.5?.7:vZ<5.5?.42:vZ<6.5?.45:vZ<8.5?.28:vZ<9.5?.2:.7;',
+      )
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=pGold*.92;')
+      .replace(
+        '#include <lights_fragment_begin>',
+        `
+          pUp=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);
+          // shining cotton is not silk, and an eye is not skin
+          #include <lights_fragment_begin>
+        `,
+      )
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + KEY)
+      .replace(
+        '#include <aomap_fragment>',
+        `
+          #include <aomap_fragment>
+          reflectedLight.indirectDiffuse*=vO.y;
+          reflectedLight.indirectSpecular*=vO.y;
+        `,
+      );
   };
-  m.customProgramCacheKey = () => 'ppl' + depth;
+  m.customProgramCacheKey = () => 'ppl' + depth + woman;
   return m;
 };
 /** Colours that random people are dressed from. */
@@ -482,30 +334,43 @@ export const SKIN = ['#b0764e', '#c08a60', '#94603f', '#cf9c72', '#a26a46'],
 const C = h => new THREE.Color(h);
 /** Everybody you can see. add() a person, change their numbers, and draw() shows them. */
 export class People {
-  /** max is the most people of one body that can be drawn at once. */
-  constructor(scene, max) {
+  /** max is the most people that can be drawn at once. near: how far fine bodies reach, 1 is normal. */
+  constructor(scene, max, near = 1) {
     this.max = max;
-    // meshes 0 to 2 are the full bodies, 3 to 5 the same ones for far away
-    this.m = [0, 1, 2, 3, 4, 5].map(k => {
-      const g = body(k % 3, k > 2),
+    this.near = near;
+    this.rows = new Float32Array(max * WIDE * 4);
+    this.bones = new THREE.DataTexture(this.rows, WIDE, max, THREE.RGBAFormat, THREE.FloatType);
+    this.bones.needsUpdate = true;
+    // meshes 0 to 2 are the three bodies close by, 3 to 5 the same across the street, 6 to 8 far away
+    this.m = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => {
+      const g = body(k % 3, 2 - ((k / 3) | 0)),
+        W = k % 3 == 2 ? 1 : 0,
         I = new THREE.InstancedBufferGeometry();
       I.index = g.index;
       for (const a in g.attributes) I.setAttribute(a, g.attributes[a]);
-      // at(name, size): one value per person that the shader can read
-      const at = (n, s) => {
-        const b = new THREE.InstancedBufferAttribute(new Float32Array(max * s), s);
+      // at(name): one colour per person that the shader can read, and one number more
+      const at = n => {
+        const b = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
         b.setUsage(THREE.DynamicDrawUsage);
         I.setAttribute(n, b);
         return b;
       };
-      const o = { aP: at('aP', 4), cT: at('cT', 3), cB: at('cB', 3), cS: at('cS', 3) };
+      // the fourth number of cT is the seed, of cS the row in the picture with the bones
+      const o = { cT: at('cT'), cB: at('cB'), cS: at('cS') };
       const m = new THREE.InstancedMesh(
         I,
-        hook(new THREE.MeshStandardMaterial({ roughness: 0.78, side: THREE.DoubleSide }), false),
+        surf(
+          hook(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), this.bones, W, false),
+          ZONE,
+          // smooth young skin: only a hint of pores
+          { own: 1, k: 'vZ<.5?.3:vZ>.5&&vZ<2.5?mix(.8,.3,vI.z):1.' },
+        ),
         max,
       );
       m.customDepthMaterial = hook(
         new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }),
+        this.bones,
+        W,
         true,
       );
       m.castShadow = m.receiveShadow = true;
@@ -517,6 +382,10 @@ export class People {
     });
     this.list = [];
     this.o = new THREE.Object3D();
+    // when draw() last ran
+    this.t = 0;
+    // number of the frame
+    this.turn = 0;
   }
   /**
    * Adds a person. Pass what differs from the usual, and at least top and bot. Returns the person;
@@ -540,6 +409,21 @@ export class People {
     p.cT = C(p.top);
     p.cB = C(p.bot);
     p.cS = C(p.skin || SKIN[(Math.random() * 5) | 0]);
+    // ---- looks, from the seed: no more dice, so that nothing else in the game falls differently
+    const h = n => (Math.abs(Math.sin(p.seed * n + 1.7)) * 43.7) % 1,
+      W = p.k == 2,
+      w = p.wear?.slice() || [
+        ...(h(3.1) < 0.22 ? ['specs'] : []),
+        ...(h(5.3) < 0.26 ? ['bag'] : []),
+        ...(!W && h(7.7) < 0.5 ? ['tache'] : []),
+        ...(!W && h(9.1) < 0.2 ? ['tache', 'beard'] : []),
+        ...(p.k == 1 && h(10.3) < 0.3 ? ['scarf'] : []),
+      ];
+    if (W) w.push(p.hair || (h(2.3) < 0.62 ? 'open' : 'plait'));
+    p.bits = w.reduce((a, n) => a | (1 << OPT[n]), 0);
+    p.grey = p.grey ?? (h(6.7) < 0.14 ? 0.45 + h(8.9) * 0.5 : 0);
+    // saris are silk, some kurtas too
+    p.silk = p.silk ?? (W ? 0.75 + h(4.1) * 0.25 : p.k == 1 && h(4.1) < 0.5 ? 0.85 : 0.06);
     this.list.push(p);
     return p;
   }
@@ -558,17 +442,28 @@ export class People {
     const i = this.list.indexOf(p);
     if (i >= 0) this.list.splice(i, 1);
   }
-  /** Sends everybody to the graphics card, once per frame. Skips people who are too far or behind cam. */
+  /** Moves everybody who can be seen and sends them to the graphics card, once per frame. Skips people who are too
+   *  far or behind cam. */
   draw(cam) {
-    const n = [0, 0, 0, 0, 0, 0],
+    const n = this.m.map(() => 0),
       o = this.o,
+      t = U.time.value,
+      dt = Math.min(0.05, Math.max(0, t - this.t)),
       e = cam?.matrixWorld.elements,
-      // nr: beyond this many metres the simple body will do. It shrinks when the lens is wide
       k0 = cam ? Math.tan(cam.fov * 0.00873) : 1,
-      nr = (cam?.film ? 46 : 24) / Math.max(0.35, k0 * 1.8);
+      // beyond nr metres the simpler body will do, beyond fr the plain one. Both shrink when the lens is wide
+      w = Math.max(0.35, k0 * 1.8),
+      nr = ((cam?.film ? 16 : 5.5) * this.near) / w,
+      fr = ((cam?.film ? 60 : 19) * this.near) / w;
+    this.t = t;
+    this.turn++;
+    // the row of the picture that the next person gets
+    let row = 0;
     for (const p of this.list) {
-      if (!p.vis) continue;
-      let K = p.k;
+      if (!p.vis || row >= this.max) continue;
+      let K = p.k,
+        // every: a pose is worked out once in so many frames
+        every = 1;
       if (e) {
         const dx = p.x - e[12],
           dz = p.z - e[14],
@@ -576,24 +471,41 @@ export class People {
           // f: metres in front of the camera
           f = -dx * e[8] - dz * e[10];
         if (d > 230 || (d > 14 && f < d * 0.05)) continue;
-        if (d > nr) K += 3;
+        if (d > nr) K += d > fr ? 6 : 3;
+        if (!cam.film && d > fr) every = d > fr * 3 ? 4 : 2;
       }
       const m = this.m[K],
-        i = n[K];
-      if (i >= this.max) continue;
-      n[K]++;
+        i = n[K]++,
+        q = row * WIDE * 4;
+      // not all in the same frame. Somebody new, or back in view, gets a pose at once
+      p.wait = (p.wait ?? 0) + dt;
+      if (!p.pose || this.turn - p.posed >= every) {
+        p.pose ||= new Float32Array(WIDE * 4);
+        move(p, Math.min(0.05, p.wait), t, p.pose, 0);
+        p.wait = 0;
+        p.posed = this.turn;
+      }
+      this.rows.set(p.pose, q);
+      // a blink every few seconds, now and then two
+      const b = (t * 0.27 + p.seed * 1.37) % 1,
+        lid = Math.min(1, Math.abs(b - 0.5) * 42, p.seed % 1 > 0.6 ? Math.abs(b - 0.58) * 42 : 1);
+      this.rows[q + WIDE * 4 - 4] = p.bits;
+      this.rows[q + WIDE * 4 - 3] = lid * 1.1 - 0.1;
+      this.rows[q + WIDE * 4 - 2] = p.silk;
+      this.rows[q + WIDE * 4 - 1] = p.grey;
       o.position.set(p.x, p.y, p.z);
       o.rotation.set(0, p.r, 0);
       o.scale.setScalar(p.s);
       o.updateMatrix();
       m.setMatrixAt(i, o.matrix);
-      m.a.aP.setXYZW(i, p.ph, p.amp, p.mode, p.seed);
-      m.a.cT.setXYZ(i, p.cT.r, p.cT.g, p.cT.b);
-      m.a.cB.setXYZ(i, p.cB.r, p.cB.g, p.cB.b);
-      m.a.cS.setXYZ(i, p.cS.r, p.cS.g, p.cS.b);
+      m.a.cT.setXYZW(i, p.cT.r, p.cT.g, p.cT.b, p.seed);
+      m.a.cB.setXYZW(i, p.cB.r, p.cB.g, p.cB.b, 0);
+      m.a.cS.setXYZW(i, p.cS.r, p.cS.g, p.cS.b, row++);
     }
+    if (row) this.bones.needsUpdate = true;
     this.m.forEach((m, k) => {
       m.count = n[k];
+      if (!n[k]) return;
       m.instanceMatrix.needsUpdate = true;
       for (const a in m.a) m.a[a].needsUpdate = true;
     });

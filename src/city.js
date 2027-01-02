@@ -22,11 +22,15 @@ import earcut from 'earcut';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { M, hash, nearRoad, onRoad, onBridge, overDeck, BR, inside, cutEdge } from './geo.js';
 import { U } from './env.js';
+import { fine } from './fine.js';
+import { REFL, REFLW, REFLG } from './mirror.js';
+import { additive } from './glow.js';
+import { S as SF, SIZE, surf, surfA, uvMaps, surfGLSL } from './surface.js';
 import { facades, signAtlas, leafTex, frondTex, glowTex } from './textures.js';
 /**
  * Shared objects. ground: street meshes, water: the river and all ponds, lamps: list of street lamps,
  * lit, pool, sign: materials that glow at night, still: group that holds the whole city,
- * lite: true when the quality level has no reflections, which also picks a simpler ground material.
+ * lite: true when the quality level wants the simpler ground material.
  */
 export const G = { ground: [], water: [], lamps: [], lit: null };
 // things that all parts share, made the first time they are needed
@@ -89,6 +93,19 @@ export const patch = (m, f, key) => {
 // ---- ground
 // Shader code for each kind of ground. It must set the colour c and may change the roughness rg.
 // w is the place in metres, n1, n2, n3 are coarse, middle and fine noise, pud is how much of a puddle it is.
+// the surface that lies on each of them (surface.js)
+const GS = {
+  dirt: 'dirt',
+  grass: 'grass',
+  pitch: 'grass',
+  walk: 'paving',
+  road: 'asphalt',
+  deck: 'asphalt',
+  paint: 'asphalt',
+  yellow: 'asphalt',
+  iron: 'paint',
+  rail: 'metal',
+};
 const GF = {
   dirt: `
     vec3 c=mix(vec3(.30,.27,.22),vec3(.42,.38,.31),n1.r);
@@ -112,11 +129,9 @@ const GF = {
   walk: `
     vec2 t=w/.42;
     vec2 id=floor(t);
-    float e=smoothstep(.0,.07,min(min(fract(t.x),fract(t.y)),min(1.-fract(t.x),1.-fract(t.y))));
     float blk=step(.5,n1.a);
     vec3 c=mix(vec3(.46,.44,.41),mod(id.x+id.y,2.)<.5?vec3(.50,.24,.17):vec3(.56,.47,.30),blk*.75);
     c*=.72+.5*fract(sin(dot(id,vec2(12.9,78.2)))*437.5)*.4+.1;
-    c*=mix(.5,1.,e);
     c*=.68+.6*n2.g;
     rg=.85;
   `,
@@ -152,11 +167,11 @@ const GF = {
   `,
   rail: `vec3 c=vec3(.42,.40,.38)*(.7+.5*n3.b);rg=.35;`,
 };
-/** Shader lines that a material needs to read the mirror image. */
-export const REFL = `uniform sampler2D refl;uniform mat4 reflM;uniform float reflOn;`;
 /** Material for one kind of ground, a key of GF, with puddles, rain rings and reflections. */
 function groundMat(kind) {
   const rd = kind == 'road',
+    sl = SF[GS[kind]],
+    size = SIZE[sl].toFixed(3),
     m = G.lite
       ? new THREE.MeshLambertMaterial()
       : new THREE.MeshStandardMaterial({ roughness: 1, metalness: kind == 'rail' ? 0.7 : 0 });
@@ -164,7 +179,20 @@ function groundMat(kind) {
   return patch(
     m,
     s => {
-      for (const k of ['noise', 'wet', 'rain', 'refl', 'reflM', 'reflOn', 'time']) s.uniforms[k] = U[k];
+      for (const k of [
+        'noise',
+        'wet',
+        'rain',
+        'refl',
+        'reflM',
+        'reflOn',
+        'reflP',
+        'time',
+        'pbA',
+        'pbB',
+        'pbMid',
+      ])
+        s.uniforms[k] = U[k];
       s.vertexShader = s.vertexShader
         .replace(
           '#include <common>',
@@ -182,7 +210,7 @@ function groundMat(kind) {
             ${rd ? 'varying vec2 vLat;' : ''}varying vec3 wp;
             uniform sampler2D noise;
             uniform float wet,rain,time;
-            ${REFL}float pud,rg;
+            ${surfGLSL()}${REFL}float pud,rg;
             vec3 gn;
           `,
         )
@@ -195,6 +223,27 @@ function groundMat(kind) {
             rg=.9;
             {
               ${GF[kind]}c=pow(c,vec3(1.1));
+              vec2 q=w/${size},qx=dFdx(q),qy=dFdy(q);
+              pbGet(${sl}.,q,qx,qy);
+              ${
+                // once more, turned and larger, so that nobody sees where the picture repeats
+                G.lite || kind == 'walk' || kind == 'rail'
+                  ? ''
+                  : `
+                    vec4 a=pbC,b=pbM;
+                    const mat2 t=mat2(.62,.41,-.41,.62);
+                    pbGet(${sl}.,t*q+.37,t*qx,t*qy);
+                    pbM.xy=pbM.xy*t;
+                    float k=mix(.35,.65,smoothstep(.3,.7,n2.a));
+                    pbC=mix(a,pbC,k);
+                    pbM=mix(b,pbM,k);
+                  `
+              }
+              // water fills the hollows
+              pbM.xy*=1.-pud;
+              pbM.w=mix(pbM.w,1.,pud);
+              c*=mix(vec3(1.),pbC.rgb,1.-.6*pud);
+              rg=clamp(rg+(pbM.z-pbMid[${sl}])*.8,.1,1.);
               c*=mix(1.,.55,wet);
               c=mix(c,c*vec3(.55,.5,.45),pud*.6);
               diffuseColor.rgb=c;
@@ -212,7 +261,7 @@ function groundMat(kind) {
               vec2 e=vec2(.012,0.);
               float a=texture2D(noise,w/3.1).b;
               float dx=texture2D(noise,w/3.1+e.xy).b-a,dz=texture2D(noise,w/3.1+e.yx).b-a;
-              gn=normalize(vec3(-dx*.9*(1.-pud),1.,-dz*.9*(1.-pud)));
+              gn=normalize(vec3(-dx*.9*(1.-pud)+pbM.x,1.,-dz*.9*(1.-pud)+pbM.y));
               if(rain>.02) {
                 for(int i=0;i<2;i++) {
                   vec2 q=w*(1.6+float(i));
@@ -231,16 +280,22 @@ function groundMat(kind) {
           `,
         )
         .replace(
+          '#include <aomap_fragment>',
+          `
+            reflectedLight.indirectDiffuse*=pbM.w;
+            reflectedLight.directDiffuse*=mix(1.,pbM.w,.35);
+          `,
+        )
+        .replace(
           '#include <opaque_fragment>',
           `
-            if(reflOn>.5&&wet>.02) {
-              vec4 q=reflM*vec4(wp,1.);
-              vec2 uv=q.xy/q.w+gn.xz*.11;
+            float on=floorOn(wp);
+            if(on>.01&&wet>.02) {
               vec3 V=normalize(cameraPosition-wp);
               float fr=.03+.97*pow(1.-max(V.y,0.),5.);
               float k=mix(.30,1.,pud)*wet;
-              vec3 r=textureLod(refl,uv,mix(4.2,.6,pud)).rgb;
-              outgoingLight=mix(outgoingLight,r,clamp(fr*k*1.05+pud*.10+wet*.05,0.,.88));
+              vec3 r=mirrorAt(refl,reflM,wp,gn.xz*mix(.11,.05,pud),mix(4.2,.4,pud));
+              outgoingLight=mrMix(outgoingLight,r,on*clamp(fr*k*1.05+pud*.10+wet*.05,0.,.88));
             }
             #include <opaque_fragment>
           `,
@@ -490,7 +545,8 @@ function waters(scene, W) {
     patch(
       new THREE.MeshStandardMaterial({ color: 0x5b5a40, roughness: 0.12, side: THREE.DoubleSide }),
       s => {
-        for (const k of ['noise', 'time', 'refl', 'reflM', 'reflOn', 'rain', 'night']) s.uniforms[k] = U[k];
+        for (const k of ['noise', 'time', 'reflW', 'reflWM', 'reflWOn', 'rain', 'night'])
+          s.uniforms[k] = U[k];
         s.vertexShader = s.vertexShader
           .replace('#include <common>', '#include <common>\nvarying vec3 wp;')
           .replace(
@@ -505,7 +561,7 @@ function waters(scene, W) {
             varying vec3 wp;
             uniform sampler2D noise;
             uniform float time,rain,night;
-            ${REFL}vec3 gn;
+            ${REFLW}vec3 gn;
           `,
           )
           .replace(
@@ -535,10 +591,9 @@ function waters(scene, W) {
             {
               vec3 V=normalize(cameraPosition-wp);
               float fr=.03+.97*pow(1.-max(dot(V,gn),0.),5.);
-              if(reflOn>.5) {
-                vec4 q=reflM*vec4(wp,1.);
-                vec3 r=textureLod(refl,q.xy/q.w+gn.xz*.16,1.2).rgb;
-                outgoingLight=mix(outgoingLight,r,clamp(fr*1.1+.06,0.,.9));
+              if(reflWOn>.01) {
+                vec3 r=mirrorAt(reflW,reflWM,wp,gn.xz*.16,1.2);
+                outgoingLight=mrMix(outgoingLight,r,reflWOn*clamp(fr*1.1+.06,0.,.9));
               }
             }
             #include <opaque_fragment>
@@ -580,7 +635,11 @@ function waters(scene, W) {
         }
     const m = new THREE.Mesh(
       geo(P, I, { n: N }),
-      new THREE.MeshStandardMaterial({ color: 0x7d7263, roughness: 0.95, side: THREE.DoubleSide }),
+      surf(
+        new THREE.MeshStandardMaterial({ color: 0x7d7263, roughness: 0.95, side: THREE.DoubleSide }),
+        SF.stone,
+        { size: 3 },
+      ),
     );
     m.renderOrder = 60;
     m.frustumCulled = false;
@@ -915,7 +974,7 @@ function kerbs(scene, W) {
     scene,
     A,
     once('kerb', () => new THREE.BoxGeometry(1.5, 0.22, 0.2).translate(0, 0.05, 0)),
-    once('kerbM', () => new THREE.MeshStandardMaterial({ roughness: 0.8 })),
+    once('kerbM', () => surf(new THREE.MeshStandardMaterial({ roughness: 0.8 }), SF.concrete)),
     420,
     (a, o, c) => {
       o.position.set(a[0], 0, a[1]);
@@ -971,7 +1030,9 @@ function breakers(scene, W) {
     scene,
     A,
     g,
-    once('breakerM', () => new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide })),
+    once('breakerM', () =>
+      surf(new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide }), SF.asphalt),
+    ),
     260,
     (a, o, c) => {
       o.position.set(a[0], 0, a[1]);
@@ -992,7 +1053,7 @@ export let CELLS = [];
  * @param {number} far a square is hidden when it is about this many metres away
  * @param {(item, obj: THREE.Object3D, col: THREE.Color) => void} set puts obj in place and may set col
  * @param {object} o size: metres per square (160), plain: no colours, cast: 0 for no shadow,
- * near: hide when closer than this, order: draw order
+ * near: hide when closer than this, order: draw order, fine: 1 for things too small to see from afar
  */
 export function cells(scene, list, g, mat, far, set, o = {}) {
   const S = o.size || 160,
@@ -1015,12 +1076,40 @@ export function cells(scene, list, g, mat, far, set, o = {}) {
     m.receiveShadow = true;
     m.computeBoundingSphere();
     const [a, b] = k.split(',').map(Number);
-    CELLS.push({ m, own: scene, x: (a + 0.5) * S, z: (b + 0.5) * S, far: far + S * 0.7, near: o.near || 0 });
+    CELLS.push({
+      m,
+      own: scene,
+      x: (a + 0.5) * S,
+      z: (b + 0.5) * S,
+      far: far + S * 0.7,
+      near: o.near || 0,
+      fine: o.fine,
+    });
     m.visible = false;
     if (o.order) m.renderOrder = o.order;
     scene.add(m);
   }
 }
+const unit = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+/**
+ * Many small boxes of one material, such as rivets or the teeth of a cornice.
+ * @param {number[][]} list boxes [x, z, y of the underside, width, height, depth, heading, tilt]
+ * @param {number} far metres at which they disappear
+ */
+export const bits = (scene, mat, list, far = 150, cast = 0) =>
+  cells(
+    scene,
+    list,
+    unit,
+    mat,
+    far,
+    (a, o) => {
+      o.position.set(a[0], a[2], a[1]);
+      o.rotation.set(0, a[6] || 0, a[7] || 0);
+      o.scale.set(a[3], a[4], a[5]);
+    },
+    { plain: 1, cast, fine: 1, size: 80 },
+  );
 // ---- buildings
 // paint colours for each building style, 0..7
 const PAL = [
@@ -1041,7 +1130,7 @@ export let facMat;
  * The shader picks the tile, adds the paint colour and grime, and lights some windows at night.
  */
 function facadeMat() {
-  const [A, B] = facades();
+  const [A, B, O] = facades();
   const m = new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide, vertexColors: true });
   m.envMapIntensity = 1;
   return patch(
@@ -1050,6 +1139,14 @@ function facadeMat() {
       Object.assign(s.uniforms, {
         tA: { value: A },
         tB: { value: B },
+        tO: { value: O },
+        pbA: U.pbA,
+        pbB: U.pbB,
+        pbMid: U.pbMid,
+        reflG: U.reflG,
+        reflGM: U.reflGM,
+        reflGP: U.reflGP,
+        reflGOn: U.reflGOn,
         noise: U.noise,
         night: U.night,
         wet: U.wet,
@@ -1087,10 +1184,14 @@ function facadeMat() {
             varying vec4 vb;
             varying vec2 vf;
             varying vec3 wp,vT;
-            uniform mediump sampler2DArray tA,tB;
+            uniform mediump sampler2DArray tA,tB,tO;
             uniform sampler2D noise;
             uniform float night,wet;
             vec4 fA,fB;
+            vec2 fO;
+            float fK;
+            ${surfGLSL()}
+            ${REFLG}
             vec3 emi;
             float hs(vec3 p) {
               return fract(sin(dot(p,vec3(12.9898,78.233,37.719)))*43758.5453);
@@ -1106,14 +1207,23 @@ function facadeMat() {
             float bay=floor(vf.x);
             float L=fl<.5?q.y:q.x;
             if(fl<.5&&L>7.5&&L<10.5)L=8.+floor(hs(vec3(bay,3.,q.w))*2.99);
-            fA=textureGrad(tA,vec3(vf,L+.5),dx,dy);
-            fB=textureGrad(tB,vec3(vf,L+.5),dx,dy);
+            fA=textureGrad(tA,vec3(vf,L),dx,dy);
+            fB=textureGrad(tB,vec3(vf,L),dx,dy);
+            fO=textureGrad(tO,vec3(vf,L),dx,dy).rg;
             vec4 g1=texture2D(noise,vec2(wp.x+wp.z,wp.y)/38.),g2=texture2D(noise,vec2((wp.x-wp.z)*.7,wp.y*.25)/9.);
             float top=smoothstep(3.,0.,vb.z*3.3-wp.y)*step(L,14.5);
             float grime=smoothstep(.45,.8,g1.r*.6+g2.g*.5)*.5+top*g2.g*.75+smoothstep(2.2,0.,wp.y)*g2.r*.6;
             vec3 wall=fA.rgb*mix(vec3(1.),vColor.rgb,fB.a);
             wall=mix(wall,wall*vec3(.34,.33,.30),clamp(grime,0.,.85)*(vb.x>3.5&&vb.x<4.5?.15:1.));
             wall*=.86+.28*g1.b;
+            {
+              // the grain of the wall, which the tiles are too coarse for: concrete, tin or plaster
+              float l=L>1.5&&L<3.5?${SF.concrete}.:L>14.5?${SF.concrete}.:L>6.5&&L<7.5?${SF.paint}.:${SF.plaster}.;
+              vec2 m=vec2(3.2,3.3)/2.4;
+              pbGet(l,vf*m,dx*m,dy*m);
+              fK=(1.-fA.a)*step(.35,fB.b);
+              wall*=mix(vec3(1.),pbC.rgb,fK*.8);
+            }
             wall*=mix(1.,.72,wet);
             diffuseColor.rgb=wall;
             float id=hs(vec3(bay,fl,q.w));
@@ -1128,7 +1238,19 @@ function facadeMat() {
         .replace('#include <color_fragment>', '')
         .replace(
           '#include <roughnessmap_fragment>',
-          'float roughnessFactor=mix(fB.b,.09,fA.a*step(fB.b,.35));',
+          'float roughnessFactor=mix(clamp(fB.b+(pbM.z-.86)*.6*fK,.05,1.),.09,fA.a*step(fB.b,.35));',
+        )
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor=fO.g;')
+        .replace(
+          '#include <aomap_fragment>',
+          `
+            {
+              float o=mix(1.,fO.r*mix(1.,pbM.w,fK),smoothstep(260.,40.,vViewPosition.z));
+              reflectedLight.indirectDiffuse*=o;
+              reflectedLight.indirectSpecular*=o;
+              reflectedLight.directDiffuse*=mix(1.,o,.35);
+            }
+          `,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -1136,14 +1258,32 @@ function facadeMat() {
             {
               float D=smoothstep(170.,20.,vViewPosition.z);
               vec3 t=vec3(fB.rg*2.-1.,1.);
-              t.xy*=1.25*D;
+              t.xy=t.xy*1.25*D+pbM.xy*fK*.8;
               vec3 T=vT*faceDirection;
               vec3 Bt=normalize(cross(normal,T));
               normal=normalize(T*t.x+Bt*t.y+normal*t.z);
             }
           `,
         )
-        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=emi;');
+        .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=emi;')
+        .replace(
+          '#include <opaque_fragment>',
+          `
+            {
+              // the panes of the wall that has the glass mirror. No pane hangs quite straight
+              float k=reflGOn*fA.a*smoothstep(.1,.05,abs(dot(reflGP.xyz,wp)-reflGP.w));
+              if(k>.01) {
+                bool tower=vb.x>3.5&&vb.x<4.5;
+                float id=hs(vec3(floor(vf.x*(tower?3.:1.)),fl,q.w+7.));
+                vec2 e=vec2(id-.5,fract(id*31.7)-.5)*.011+(fB.rg*2.-1.)*.012;
+                float fr=pow(1.-max(dot(normalize(cameraPosition-wp),reflGP.xyz),0.),5.);
+                vec3 r=mirrorAt(reflG,reflGM,wp,e,.5);
+                outgoingLight=mrMix(outgoingLight,r,k*clamp((tower?.3:.07)+fr*.8,0.,.92));
+              }
+            }
+            #include <opaque_fragment>
+          `,
+        );
     },
     'facade',
   );
@@ -1153,6 +1293,27 @@ const orient = p => {
   let a = 0;
   for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) a += (p[j] - p[i]) * (p[j + 1] + p[i + 1]);
   return a > 0 ? 1 : -1;
+};
+/** Which tile the ground floor of wall i of building b shows. */
+const gtile = (b, i) =>
+  // tall glass buildings have a lobby on every side
+  b.f >= 8 && b.s == 4
+    ? 13
+    : b.s == 7
+      ? 12
+      : b.s == 6
+        ? 6
+        : hash(b.i, i * 7 + 1) < (b.wall?.[i] ?? 0.45)
+          ? 8 + Math.floor(hash(b.i, i + 20) * 3)
+          : hash(b.i, i + 40) < 0.5
+            ? 12
+            : 11;
+/** What hangs on bay k of floor f of wall i: 1 a balcony, 2 an air conditioner, 0 nothing. */
+const onBay = (b, i, k, f) => {
+  if (f > 6) return 0;
+  const H = hash(b.i * 5 + k * 11 + f * 3, i);
+  if (b.s < 3 && H < (b.s == 1 ? 0.55 : 0.3) && hash(b.i, k + i * 3) < 0.75) return 1;
+  return H > 0.9 && b.s != 4 ? 2 : 0;
 };
 /**
  * Walls and flat roofs of many buildings in one geometry.
@@ -1171,9 +1332,7 @@ export function buildingGeo(list, o = {}) {
     const p = b.p,
       s = orient(p),
       n = p.length / 2,
-      H = b.h,
-      // gf: tall glass buildings have a lobby on every ground floor side
-      gf = b.f >= 8 && b.s == 4 ? 13 : 0;
+      H = b.h;
     c.set(b.col || PAL[b.s][Math.floor(hash(b.i, 3) * PAL[b.s].length)]);
     const v = 0.88 + hash(b.i, 8) * 0.2;
     c.multiplyScalar(v);
@@ -1204,18 +1363,7 @@ export function buildingGeo(list, o = {}) {
         gl = 14;
         bays = 1;
       } else {
-        const rd = b.wall?.[i];
-        gl =
-          gf ||
-          (b.s == 7
-            ? 12
-            : b.s == 6
-              ? 6
-              : hash(b.i, i * 7 + 1) < (rd ?? 0.45)
-                ? 8 + Math.floor(hash(b.i, i + 20) * 3)
-                : hash(b.i, i + 40) < 0.5
-                  ? 12
-                  : 11);
+        gl = gtile(b, i);
         if (b.s != 4 && !b.st && hash(b.i, i + 60) > 0.8) up = 14;
       }
       bays = Math.max(1, bays);
@@ -1319,7 +1467,7 @@ class Bag {
       ]) {
         P.push(ox + ax * a + bx * b, oy + ay * a + by * b, oz + az * a + bz * b);
         N.push(nx, ny, nz);
-        C.push(c.r, c.g, c.b);
+        C.push(c.r, c.g, c.b, c.a ?? 1);
       }
       I.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
     };
@@ -1339,25 +1487,25 @@ class Bag {
     for (const p of [a, b, c, d]) {
       this.P.push(...p);
       this.N.push(...n);
-      this.C.push(col.r, col.g, col.b);
+      this.C.push(col.r, col.g, col.b, col.a ?? 1);
     }
     this.I.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
   }
   /** The finished geometry. */
   geo() {
-    return geo(this.P, this.I, { n: this.N, color: [this.C, 3] });
+    return geo(this.P, this.I, { n: this.N, color: [this.C, 4] });
   }
 }
 export { Bag };
-const K = h => new THREE.Color(h);
+const K = (h, s) => Object.assign(new THREE.Color(h), { a: surfA(s) });
 // colours: white trim, grey concrete, dark iron, black water tanks, air conditioners, awnings, clothes
-const cW = K('#e9e2d2'),
-  cG = K('#8d8a82'),
-  cI = K('#26302c'),
-  cT = K('#17181a'),
-  cAC = K('#d3d3cc'),
-  AW = ['#b8322e', '#2c6da8', '#d99a2b', '#2d7d55', '#d8d2c2', '#7b4a93'].map(K),
-  CL = ['#c9423a', '#e6b93f', '#3d78b0', '#f1eee4', '#5a9a6a', '#a44b8c'].map(K);
+const cW = K('#e9e2d2', SF.plaster),
+  cG = K('#8d8a82', SF.concrete),
+  cI = K('#26302c', SF.paint),
+  cT = K('#17181a', SF.rubber),
+  cAC = K('#d3d3cc', SF.paint),
+  AW = ['#b8322e', '#2c6da8', '#d99a2b', '#2d7d55', '#d8d2c2', '#7b4a93'].map(h => K(h, SF.cloth)),
+  CL = ['#c9423a', '#e6b93f', '#3d78b0', '#f1eee4', '#5a9a6a', '#a44b8c'].map(h => K(h, SF.cloth));
 // materials for details and for signs
 let dMat, sMat;
 // detail is made in squares of DC metres. det: 'ix,iz' -> meshes that exist now
@@ -1443,18 +1591,17 @@ function detail(ix, iz) {
             const y = 2.72,
               H = Math.min(0.95, W * 0.25),
               q = S.P.length / 3,
-              o = 0.16;
+              o = 0.36,
+              hw = Math.min(W / 2, 2.6);
+            // the box behind the picture, with a thin frame round it
+            B.box(c + nx * 0.18, y + H / 2, d + nz * 0.18, hw + 0.04, H / 2 + 0.04, 0.17, ux, uz, cI);
             for (const [a, v] of [
               [-1, 0],
               [1, 0],
               [-1, 1],
               [1, 1],
             ]) {
-              S.P.push(
-                c + ux * a * Math.min(W / 2, 2.6) + nx * o,
-                y + v * H,
-                d + uz * a * Math.min(W / 2, 2.6) + nz * o,
-              );
+              S.P.push(c + ux * a * hw + nx * o, y + v * H, d + uz * a * hw + nz * o);
               S.N.push(nx, 0, nz);
               S.U.push(((sg % 4) + (a + 1) / 2) / 4, 1 - ((sg >> 2) + 1 - v) / 16);
             }
@@ -1465,7 +1612,7 @@ function detail(ix, iz) {
             const D = Math.min(1.7, room * 0.8),
               y = 2.65,
               col = AW[(b.i + k) % 6],
-              c2 = (b.i + k) % 3 ? cW : col,
+              c2 = (b.i + k) % 3 ? AW[4] : col,
               st = Math.max(2, Math.round(W / 0.55));
             // u along the wall, o out from it, Y up
             for (let t = 0; t < st; t++) {
@@ -1501,11 +1648,8 @@ function detail(ix, iz) {
             cx = ax + ux * (k + 0.5) * bw,
             cz = az + uz * (k + 0.5) * bw,
             y = f * 3.3 + 0.02;
-          if (
-            (b.s == 0 || b.s == 2 || b.s == 1) &&
-            H < (b.s == 1 ? 0.55 : 0.3) &&
-            hash(b.i, k + i * 3) < 0.75
-          ) {
+          const on = onBay(b, i, k, f);
+          if (on == 1) {
             const D = 0.95;
             B.box(cx + (nx * D) / 2, y, cz + (nz * D) / 2, bw * 0.44, 0.07, D / 2, ux, uz, cW);
             B.box(cx + nx * D, y + 1, cz + nz * D, bw * 0.44, 0.035, 0.035, ux, uz, cI);
@@ -1547,7 +1691,7 @@ function detail(ix, iz) {
                 u += w + 0.06;
               }
             }
-          } else if (H > 0.9 && b.s != 4) {
+          } else if (on == 2) {
             B.box(
               cx + ux * 0.9 + nx * 0.24,
               y + 0.75,
@@ -1600,6 +1744,61 @@ function detail(ix, iz) {
 // dq: detail squares still to build, nearest first. dl: square the player was in last time
 let dq = [],
   dl = '';
+// the same for the fine detail: squares that exist now, squares to build, and where that was last worked out
+const fin = new Map();
+/** The meshes with fine detail that exist now. */
+export const fineMeshes = () => [...fin.values()].flatMap(s => s.m || []);
+let fq = [],
+  fl = [1e9, 1e9],
+  turn = false;
+// side of a square of fine detail, and how near it must be for its smallest parts, in metres
+const FC = DC / 2,
+  TINY = 45;
+/** Metres from x, z to the nearest side of fine square i, j. */
+const sqd = (i, j, x, z) =>
+  Math.hypot(Math.max(0, i * FC - x, x - (i + 1) * FC), Math.max(0, j * FC - z, z - (j + 1) * FC));
+/** Builds the fine detail within R metres of x, z, at most n squares at a time, and drops what is further off. */
+function updateFine(x, z, R, n) {
+  if (Math.hypot(x - fl[0], z - fl[1]) > 8) {
+    fl = [x, z];
+    fq = [];
+    for (let i = Math.floor((x - R) / FC); i <= Math.floor((x + R) / FC); i++)
+      for (let j = Math.floor((z - R) / FC); j <= Math.floor((z + R) / FC); j++) {
+        const d = sqd(i, j, x, z);
+        if (d < R && !fin.has(i + ',' + j)) fq.push([d, i, j]);
+      }
+    fq.sort((a, b) => a[0] - b[0]);
+    for (const [k, s] of fin) {
+      const d = sqd(s.i, s.j, x, z);
+      if (d > R + 25) {
+        if (s.m) clear(s.m);
+        fin.delete(k);
+      } else if (s.m) fineLod(s.m, d);
+    }
+  }
+  for (; n > 0 && fq.length; n--) {
+    const [d, i, j] = fq.shift(),
+      box = [i * FC, j * FC, (i + 1) * FC, (j + 1) * FC],
+      // a square of buildings holds four of these
+      l = (M.bl0.get(Math.floor(i / 2) + ',' + Math.floor(j / 2)) || []).filter(
+        b => Math.floor(b.c[0] / FC) == i && Math.floor(b.c[1] / FC) == j,
+      ),
+      g = fine(l, box, { orient, gtile, bay: onBay }),
+      m = g && new THREE.Mesh(g, dMat);
+    if (m) {
+      m.receiveShadow = true;
+      fineLod(m, d);
+      G.still.add(m);
+    }
+    fin.set(i + ',' + j, { m, i, j });
+  }
+}
+/** Leaves out the smallest parts of fine square m, and its shadow, when it is d metres away. */
+const fineLod = (m, d) => {
+  const near = d < TINY;
+  m.castShadow = near && G.fineCast;
+  m.geometry.setDrawRange(0, near ? Infinity : m.geometry.big);
+};
 /**
  * Call every frame. Builds detail near x, z, removes it far away, and shows or hides all CELLS.
  * @param {any} _ not used
@@ -1607,9 +1806,11 @@ let dq = [],
  * @param {number} z
  * @param {number} R detail radius, metres
  * @param {number} budget how many squares may be built in this call
+ * @param {number} ex centre of the fine detail, which reaches G.fine metres
+ * @param {number} ez
  * @returns {number} squares still waiting
  */
-export function updateCity(_, x, z, R, budget = 1) {
+export function updateCity(_, x, z, R, budget = 1, ex = x, ez = z) {
   const scene = G.still;
   const ix = Math.floor(x / DC),
     iz = Math.floor(z / DC),
@@ -1637,17 +1838,22 @@ export function updateCity(_, x, z, R, budget = 1) {
         det.delete(q);
       }
   }
-  for (let b = 0; b < budget && dq.length; b++) {
+  // when both kinds of detail have work to do, they take turns
+  turn = !turn;
+  const wait = budget == 1 && turn && fq.length;
+  for (let b = wait ? 1 : 0; b < budget && dq.length; b++) {
     const [, i, j] = dq.shift();
     const o = detail(i, j);
     o.forEach(m => scene.add(m));
     det.set(i + ',' + j, o);
   }
+  updateFine(ex, ez, G.fine, budget > 1 ? budget : wait || !dq.length ? 1 : 0);
   for (const c of CELLS) {
-    const d = Math.hypot(c.x - x, c.z - z);
+    // fine things go by the distance to the camera, and reach less far on slow computers
+    const d = c.fine ? Math.hypot(c.x - ex, c.z - ez) / G.reach : Math.hypot(c.x - x, c.z - z);
     c.m.visible = d < c.far && d >= c.near;
   }
-  return dq.length;
+  return dq.length + fq.length;
 }
 // ---- trees, lamps, wires
 /**
@@ -1742,7 +1948,9 @@ export const sway = (m, k, key) =>
   );
 /** Street trees, park trees and palms. Q.leaf and Q.treeN set how rich they are. */
 function trees(scene, W, Q) {
-  const bark = once('bark', () => new THREE.MeshStandardMaterial({ color: 0x5b4a3a, roughness: 1 }));
+  const bark = once('bark', () =>
+    surf(new THREE.MeshStandardMaterial({ color: 0x5b4a3a, roughness: 1 }), SF.bark, { own: 1 }),
+  );
   // two kinds, each with a trunk, a full crown for close up and a simple one for far away
   const kinds = once('trees', () =>
     [0, 1].map(k => {
@@ -1751,13 +1959,39 @@ function trees(scene, W, Q) {
         limb(0.1, 3.2, 0, 1.9, 5.8, 0.6, 0.2, 0.09),
         limb(0.1, 3, 0, -1.6, 5.9, -0.8, 0.2, 0.09),
         limb(0.1, 3.3, 0, -0.1, 6.4, 1.5, 0.17, 0.08),
+        limb(0.1, 3.1, 0, 0.5, 6.1, -1.7, 0.16, 0.07),
       ];
-      const lf = new THREE.MeshStandardMaterial({
-        map: leafTex(k),
-        alphaTest: 0.45,
-        side: THREE.DoubleSide,
-        roughness: 0.85,
-      });
+      // roots that spread at the foot, and thinner branches inside the crown, where the quality level wants fine things
+      for (let i = 0; i < 6 && Q.fine; i++) {
+        const a = i * 1.047 + k * 0.4;
+        t.push(
+          limb(
+            Math.cos(a) * 0.2,
+            0.75,
+            Math.sin(a) * 0.2,
+            Math.cos(a) * 0.72,
+            -0.08,
+            Math.sin(a) * 0.72,
+            0.13,
+            0.05,
+          ),
+        );
+      }
+      for (const [x, y, z] of [
+        [1.3, 4.9, 0.4],
+        [-1.1, 5.1, -0.5],
+        [0, 5.4, 1],
+        [0.4, 5.1, -1.1],
+      ])
+        for (const o of Q.fine ? [-1, 1] : [])
+          t.push(limb(x, y, z, x * 1.5 - z * o * 0.8, y + 1.5, z * 1.5 + x * o * 0.8, 0.065, 0.02));
+      const map = leafTex(k),
+        lf = new THREE.MeshStandardMaterial({
+          map,
+          ...uvMaps(map.image, { clamp: 1, n: 0.7, r: [0.95, 0.5] }),
+          alphaTest: 0.45,
+          side: THREE.DoubleSide,
+        });
       sway(lf, 0.05, 'leaf');
       return {
         trunk: mergeGeometries(t),
@@ -1855,12 +2089,13 @@ function trees(scene, W, Q) {
       g.computeVertexNormals();
       fr.push(g);
     }
+    const map = frondTex();
     const fm = sway(
       new THREE.MeshStandardMaterial({
-        map: frondTex(),
+        map,
+        ...uvMaps(map.image, { clamp: 1, n: 0.7, r: [0.9, 0.45] }),
         alphaTest: 0.4,
         side: THREE.DoubleSide,
-        roughness: 0.7,
       }),
       0.08,
       'frond',
@@ -1945,11 +2180,61 @@ function lamps(scene, W) {
           )
           .concat(new THREE.SphereGeometry(0.22, 10, 8).translate(0, 5.2, 0)),
       );
-    const iron = new THREE.MeshStandardMaterial({ color: 0x6d8794, roughness: 0.5, metalness: 0.5 }),
+    const iron = surf(
+        new THREE.MeshStandardMaterial({ color: 0x6d8794, roughness: 0.5, metalness: 0.5 }),
+        SF.paint,
+      ),
       lit = new THREE.MeshStandardMaterial({ color: 0xfff3d8, emissive: 0xffb765, emissiveIntensity: 0 });
     return [pole, head, tri, bul, iron, lit];
   });
   G.lit = lit;
+  // what you only see close by: foot plate with bolts, collars, a service door, insulators for the wires
+  const [near1, near2] = once('lampsNear', () => {
+    const ring = (y, r, h = 0.05) => new THREE.CylinderGeometry(r, r, h, 12).translate(0, y, 0),
+      box = (x, y, z, w, h, d) => new THREE.BoxGeometry(w, h, d).translate(x, y, z),
+      foot = [0, 1, 2, 3].map(i =>
+        new THREE.CylinderGeometry(0.022, 0.022, 0.09, 6).translate(
+          Math.cos(i * 1.571 + 0.785) * 0.25,
+          0.07,
+          Math.sin(i * 1.571 + 0.785) * 0.25,
+        ),
+      );
+    return [
+      mergeGeometries([
+        ...foot,
+        box(0, 0.02, 0, 0.46, 0.04, 0.46),
+        ring(0.72, 0.19),
+        ring(2.6, 0.1),
+        ring(5.3, 0.09),
+        ring(7.05, 0.09, 0.12),
+        ring(7.26, 0.04, 0.14),
+        box(0, 1.25, -0.09, 0.13, 0.4, 0.05),
+        box(0, 6.1, 0, 0.9, 0.07, 0.07),
+        ...[-0.38, -0.13, 0.13, 0.38].map(x =>
+          new THREE.CylinderGeometry(0.03, 0.045, 0.13, 7).translate(x, 6.2, 0),
+        ),
+        limb(0, 6.6, 0, 0, 7.32, 0.85, 0.018, 0.018),
+        box(0, 7.59, 1.75, 0.2, 0.05, 0.5),
+      ]),
+      mergeGeometries([
+        ...foot,
+        box(0, 0.02, 0, 0.6, 0.04, 0.6),
+        ring(0.84, 0.23, 0.07),
+        ring(0.94, 0.15, 0.06),
+        ring(2.2, 0.11),
+        ring(4.1, 0.1, 0.1),
+        ...[0, 1, 2].map(i =>
+          ring(4.76, 0.1).translate(Math.cos(i * 2.09) * 0.55, 0, Math.sin(i * 2.09) * 0.55),
+        ),
+        ...[0, 1, 2].map(i =>
+          new THREE.TorusGeometry(0.16, 0.014, 5, 12).translate(0.24, 4.42, 0).rotateY(-i * 2.09),
+        ),
+        ...Array.from({ length: 8 }, (_, i) =>
+          box(0, 0.42, 0.225, 0.035, 0.7, 0.03).rotateY((i * Math.PI) / 4),
+        ),
+      ]),
+    ];
+  });
   const set = (a, o) => {
     o.position.set(a[0], 0, a[1]);
     o.rotation.set(0, a[2], 0);
@@ -1960,22 +2245,23 @@ function lamps(scene, W) {
     b = L.filter(l => !a.includes(l));
   b.forEach(l => (l[4] = 1));
   cells(scene, a, pole, iron, 420, set, { plain: 1 });
+  cells(scene, a, near1, iron, 90, set, { plain: 1, fine: 1, cast: 0 });
+  cells(scene, b, near2, iron, 90, set, { plain: 1, fine: 1, cast: 0 });
   cells(scene, a, head, lit, 900, set, { plain: 1, cast: 0 });
   cells(scene, b, tri, iron, 420, set, { plain: 1 });
   cells(scene, b, bul, lit, 900, set, { plain: 1, cast: 0 });
   // ---- light pools on the ground
-  const gm = once(
-    'pool',
-    () =>
+  const gm = once('pool', () =>
+    additive(
       new THREE.MeshBasicMaterial({
         map: glowTex(),
         color: 0xff9a45,
         transparent: true,
-        blending: THREE.AdditiveBlending,
         depthWrite: false,
         opacity: 0,
         fog: true,
       }),
+    ),
   );
   G.pool = gm;
   const pl = once('poolG', () => new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
@@ -2049,7 +2335,10 @@ export const still = scene => {
  */
 export async function buildCity(scene0, Q, prog) {
   const scene = (G.still = still(scene0));
-  G.lite = !Q.refl;
+  G.lite = !!Q.lite;
+  G.fine = Q.fine;
+  G.fineCast = Q.fine > 150;
+  G.reach = Q.fine / 170;
   base(scene, M);
   ground(scene, M);
   prog(0.1);
@@ -2058,14 +2347,18 @@ export async function buildCity(scene0, Q, prog) {
   // M.bl0: buildings by detail square, for detail()
   M.bl0 = new Map();
   squares(M.bl);
-  dMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide });
+  dMat = surf(
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }),
+    'color',
+    { abs: 1, metal: 1 },
+  );
   const at = signAtlas();
   sMat = new THREE.MeshStandardMaterial({
     map: at,
+    ...uvMaps(at.image, { clamp: 1, n: 0.35, r: [0.32, 0.55] }),
     emissiveMap: at,
     emissive: 0xffffff,
     emissiveIntensity: 0,
-    roughness: 0.45,
     side: THREE.DoubleSide,
   });
   G.sign = sMat;
@@ -2090,6 +2383,13 @@ function squares(list) {
       det.delete(k);
       dl = '';
     }
+    const [p, q] = k.split(',').map(Number);
+    for (const [f, s] of fin)
+      if (Math.floor(s.i / 2) == p && Math.floor(s.j / 2) == q) {
+        if (s.m) clear(s.m);
+        fin.delete(f);
+        fl = [1e9, 1e9];
+      }
   }
 }
 /** Takes a mesh out of the scene and frees what only it uses. Copies made by cells() share their geometry. */
@@ -2129,7 +2429,7 @@ export function dropFrame() {
 /** Lamps, light pools and signs follow U.night. Call every frame. */
 export function cityLights() {
   const n = U.night.value;
-  G.lit.emissiveIntensity = n * 9;
+  G.lit.emissiveIntensity = n * 30;
   G.pool.opacity = n * 0.62;
-  G.sign.emissiveIntensity = n * 0.85;
+  G.sign.emissiveIntensity = n * 1.15;
 }

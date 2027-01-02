@@ -72,9 +72,14 @@ const r = await p.evaluate(async () => {
   g.p.z = c.z + 2;
   g.useCar();
   o.onTram = !!g.p.tram;
-  const a = [c.x, c.z];
-  await tick(30 * 40);
-  o.tramMoved = Math.round(Math.hypot(c.x - a[0], c.z - a[1]));
+  // metres along the track, not from the start: at the end of the line a tram turns round and comes back
+  let a = [c.x, c.z],
+    run = 0;
+  await tick(30 * 40, () => {
+    run += Math.hypot(c.x - a[0], c.z - a[1]);
+    a = [c.x, c.z];
+  });
+  o.tramMoved = Math.round(run);
   o.riding = g.p.tram === t;
   g.camera(1 / 30);
   o.camera = Math.round(Math.hypot(K.cam.position.x - c.x, K.cam.position.z - c.z));

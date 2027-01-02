@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { M, fromLL, onRoad } from './geo.js';
 import { Kit, stone } from './landmarks.js';
+import { S as SF } from './surface.js';
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 /**
  * Two arches, 55 m high, that cross over the roundabout. Between them hangs a ring 60 m across, 25 m up: a glass
@@ -39,7 +40,7 @@ export function gate(scene) {
       emissive: 0xffc98a,
       emissiveIntensity: 0.12,
     }),
-    foot = stone(0xb9b4a8);
+    foot = stone(0xb9b4a8, { s: SF.concrete });
   for (let k = 0; k < 2; k++) {
     const a = turn + (k * Math.PI) / 2,
       c = Math.cos(a),
