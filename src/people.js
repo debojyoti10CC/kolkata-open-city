@@ -334,9 +334,10 @@ export const SKIN = ['#b0764e', '#c08a60', '#94603f', '#cf9c72', '#a26a46'],
 const C = h => new THREE.Color(h);
 /** Everybody you can see. add() a person, change their numbers, and draw() shows them. */
 export class People {
-  /** max is the most people that can be drawn at once. */
-  constructor(scene, max) {
+  /** max is the most people that can be drawn at once. near: how far fine bodies reach, 1 is normal. */
+  constructor(scene, max, near = 1) {
     this.max = max;
+    this.near = near;
     this.rows = new Float32Array(max * WIDE * 4);
     this.bones = new THREE.DataTexture(this.rows, WIDE, max, THREE.RGBAFormat, THREE.FloatType);
     this.bones.needsUpdate = true;
@@ -383,6 +384,8 @@ export class People {
     this.o = new THREE.Object3D();
     // when draw() last ran
     this.t = 0;
+    // number of the frame
+    this.turn = 0;
   }
   /**
    * Adds a person. Pass what differs from the usual, and at least top and bot. Returns the person;
@@ -450,14 +453,17 @@ export class People {
       k0 = cam ? Math.tan(cam.fov * 0.00873) : 1,
       // beyond nr metres the simpler body will do, beyond fr the plain one. Both shrink when the lens is wide
       w = Math.max(0.35, k0 * 1.8),
-      nr = (cam?.film ? 16 : 5.5) / w,
-      fr = (cam?.film ? 60 : 19) / w;
+      nr = ((cam?.film ? 16 : 5.5) * this.near) / w,
+      fr = ((cam?.film ? 60 : 19) * this.near) / w;
     this.t = t;
+    this.turn++;
     // the row of the picture that the next person gets
     let row = 0;
     for (const p of this.list) {
       if (!p.vis || row >= this.max) continue;
-      let K = p.k;
+      let K = p.k,
+        // every: a pose is worked out once in so many frames
+        every = 1;
       if (e) {
         const dx = p.x - e[12],
           dz = p.z - e[14],
@@ -466,11 +472,20 @@ export class People {
           f = -dx * e[8] - dz * e[10];
         if (d > 230 || (d > 14 && f < d * 0.05)) continue;
         if (d > nr) K += d > fr ? 6 : 3;
+        if (!cam.film && d > fr) every = d > fr * 3 ? 4 : 2;
       }
       const m = this.m[K],
         i = n[K]++,
         q = row * WIDE * 4;
-      move(p, dt, t, this.rows, q);
+      // not all in the same frame. Somebody new, or back in view, gets a pose at once
+      p.wait = (p.wait ?? 0) + dt;
+      if (!p.pose || this.turn - p.posed >= every) {
+        p.pose ||= new Float32Array(WIDE * 4);
+        move(p, Math.min(0.05, p.wait), t, p.pose, 0);
+        p.wait = 0;
+        p.posed = this.turn;
+      }
+      this.rows.set(p.pose, q);
       // a blink every few seconds, now and then two
       const b = (t * 0.27 + p.seed * 1.37) % 1,
         lid = Math.min(1, Math.abs(b - 0.5) * 42, p.seed % 1 > 0.6 ? Math.abs(b - 0.58) * 42 : 1);

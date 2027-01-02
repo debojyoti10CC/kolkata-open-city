@@ -314,6 +314,7 @@ export function makeMirrors(renderer, scene, Q) {
    *   fine: small details, only shown in the floor mirror and only if Q.mirrors is 2 or more
    */
   function update(cam, dt, o) {
+    if (!Q.mirrors) return;
     const { floor, water, glass } = list;
     nf++;
     cam.updateMatrixWorld();

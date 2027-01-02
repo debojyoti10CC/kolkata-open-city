@@ -1,7 +1,7 @@
 // PBR surfaces: what plaster, brick, asphalt, wood, steel, cloth and so on are made of. Drawn in code at load.
 //
 // Exports: S (numbers of the surfaces), makeSurfaces() (draws them all once), surf() (gives a material one),
-// SURF_GLSL (the shader part, for city.js, which has its own ground shader), uvMaps() (normal, roughness and
+// surfGLSL() (the shader part, for city.js, which has its own ground shader), uvMaps() (normal, roughness and
 // occlusion maps for a picture that is laid on with uv coordinates).
 //
 // All surfaces lie in two texture arrays, one layer each:
@@ -387,8 +387,15 @@ function draw(f, A, B, o, N) {
     }
   return rough / (N * N);
 }
-/** Draws all surfaces, N by N pixels each, into U.pbA and U.pbB. Call once, after noiseTex(). pause: see main.js. */
+// false when the quality level does without surfaces
+let on = true;
+/**
+ * Draws all surfaces, N by N pixels each, into U.pbA and U.pbB. Call once, after noiseTex(). pause: see main.js.
+ * With N = 0 there are none: reading them for every pixel is too much for weak graphics chips.
+ */
 export async function makeSurfaces(N, pause) {
+  on = N > 0;
+  if (!on) return U.pbMid.value.fill(PLAIN);
   const n = LAYERS.length,
     A = new Uint8Array(N * N * 4 * n),
     B = new Uint8Array(N * N * 4 * n);
@@ -409,18 +416,29 @@ export async function makeSurfaces(N, pause) {
   U.pbA.value = mk(A);
   U.pbB.value = mk(B);
 }
-/** Shader part that reads a surface: pbGet(layer, place, how strong the grain is) fills pbC, pbM and pbS. */
-export const SURF_GLSL = `
-  uniform mediump sampler2DArray pbA,pbB;
+// roughness that stands for every surface when there are none
+const PLAIN = 0.86;
+/** Shader part that reads a surface: pbGet(layer, place, size of a pixel in x and y) fills pbC and pbM. */
+export const surfGLSL = () => `
+  ${on ? 'uniform mediump sampler2DArray pbA,pbB;' : ''}
   // average roughness of each surface
   uniform float pbMid[${SIZE.length}];
   // pbC: rgb what to multiply the colour with, a metalness. pbM: slope, roughness, occlusion
   vec4 pbC,pbM;
   void pbGet(float l,vec2 uv,vec2 dx,vec2 dy) {
-    pbC=textureGrad(pbA,vec3(uv,l),dx,dy);
-    pbM=textureGrad(pbB,vec3(uv,l),dx,dy);
-    pbC.rgb*=2.;
-    pbM.xy=pbM.xy*2.-1.;
+    ${
+      on
+        ? `
+          pbC=textureGrad(pbA,vec3(uv,l),dx,dy);
+          pbM=textureGrad(pbB,vec3(uv,l),dx,dy);
+          pbC.rgb*=2.;
+          pbM.xy=pbM.xy*2.-1.;
+        `
+        : `
+          pbC=vec4(1.,1.,1.,0.);
+          pbM=vec4(0.,0.,${PLAIN},1.);
+        `
+    }
   }
 `;
 const SIZES = `const float pbSize[${SIZE.length}]=float[${SIZE.length}](${SIZE.map(v => v.toFixed(3)).join(',')});`;
@@ -445,6 +463,7 @@ export function surf(m, l, o = {}) {
     k = o.k || '1.';
   m.onBeforeCompile = (s, r) => {
     f.call(m, s, r);
+    if (!on) return;
     s.uniforms.pbA = U.pbA;
     s.uniforms.pbB = U.pbB;
     s.uniforms.pbMid = U.pbMid;
@@ -488,7 +507,7 @@ export function surf(m, l, o = {}) {
           #include <common>
           varying vec3 pbP,pbN;
           ${o.own ? 'varying vec3 pbX,pbY,pbZ;' : ''}
-          ${SURF_GLSL}${SIZES}
+          ${surfGLSL()}${SIZES}
           vec3 pbT,pbU;
           float pbK,pbL;
         `,
@@ -567,6 +586,7 @@ export function surf(m, l, o = {}) {
  * @returns {object} settings for a standard material
  */
 export function uvMaps(c, o = {}) {
+  if (!on) return { roughness: o.r ? (o.r[0] + o.r[1]) / 2 : 0.75 };
   if (Math.max(c.width, c.height) > 1024) {
     // half as sharp as the picture is enough for relief
     const [q, g] = cv(c.width / 2, c.height / 2);

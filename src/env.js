@@ -60,7 +60,7 @@ const KEY = [
  * Builds sky, sun, fog and rain.
  * @param {THREE.WebGLRenderer} renderer
  * @param {THREE.Scene} scene
- * @param {object} Q quality level: shadow, shadowR and rain are used
+ * @param {object} Q quality level: shadow, shadowR, rain and fog are used
  * @returns {{st, set, sky, sun, hemi, rain, air, fogC}} st is the weather state, set runs every frame,
  *   air and fogC are how thick the fog is and its colour
  */
@@ -82,6 +82,9 @@ export function makeEnv(renderer, scene, Q) {
         cover: { value: 0.42 },
         noise: U.noise,
         sunUp: { value: 1 },
+        // haze in front of the sky where there is no fog pass: how much, looking straight up, and its colour
+        veil: { value: 0 },
+        veilC: { value: new THREE.Color() },
       },
       vertexShader: `
           varying vec3 d;
@@ -93,8 +96,8 @@ export function makeEnv(renderer, scene, Q) {
         `,
       fragmentShader: `
         varying vec3 d;
-        uniform vec3 zen,hor,sunC,sunD;
-        uniform float night,time,cover,sunUp;
+        uniform vec3 zen,hor,sunC,sunD,veilC;
+        uniform float night,time,cover,sunUp,veil;
         uniform sampler2D noise;
         float cl(vec2 p) {
           vec4 a=texture2D(noise,p),b=texture2D(noise,p*3.1+.2);
@@ -125,6 +128,9 @@ export function makeEnv(renderer, scene, Q) {
             glow*=1.-a*.93;
             c+=st*night*(1.-a)*(.4+.6*sin(time*2.+r*90.))*smoothstep(.05,.4,h);
           }
+          float far=exp(-veil/max(v.y,.02));
+          c=mix(veilC,c,far);
+          glow*=far;
           // alpha: see glow.js
           gl_FragColor=vec4(c,1.-glow);
         }
@@ -296,6 +302,8 @@ export function makeEnv(renderer, scene, Q) {
     // ---- fog: takes away sun and gives back light from all sides
     breathe(air, st, dt, h, rn, U.wet.value);
     fogC.copy(scene.fog.color);
+    sm.veil.value = Q.fog ? 0 : air.k * air.top;
+    sm.veilC.value.copy(fogC);
     const veil = 1 - Math.exp(-air.k * air.top * 0.7);
     sun.intensity *= 1 - veil * 0.6;
     hemi.intensity *= 1 + veil * 0.12;

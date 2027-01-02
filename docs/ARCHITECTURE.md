@@ -158,7 +158,7 @@ To open a line that is unfinished today, change its entry in `tools/metro-data.m
 
 Everything else is flat, so height is one number: `y`, the height of the road under a car or a person. `deckY(x, z, y)` gives it. A car at the foot of a ramp steps up on to the deck; a car in the street under a high deck stays down, because the deck is more than a step above it. Walls have a height too. `collide(p, radius, y)` and `ray()` skip a wall when `y` is not between its `lo` and `hi`: a barrier stops only what is on its deck, and a pillar or a low roof only what is in the street. `M.wall()` sets `hi` by itself for anything built under a high deck. If you compare the places of two vehicles, compare `y` as well, or the one on the flyover will stop for the one below.
 
-**Surfaces.** `makeSurfaces()` in `surface.js` draws 18 surfaces once at load into two texture arrays, `U.pbA` (colour, metalness) and `U.pbB` (slope, roughness, occlusion), `Q.tex` pixels wide. Most shapes have no uv coordinates, so `surf(material, S.brick)` lays the surface on from the side it faces: in world space, or with `own: 1` in the object's own space for things that move. Call it after `patch()`, never before, because `patch()` replaces the shader code. Colours in `fine.js` and `trim.js` name their surface, which travels as the fourth number of the vertex colour.
+**Surfaces.** `makeSurfaces()` in `surface.js` draws 18 surfaces once at load into two texture arrays, `U.pbA` (colour, metalness) and `U.pbB` (slope, roughness, occlusion), `Q.tex` pixels wide. Most shapes have no uv coordinates, so `surf(material, S.brick)` lays the surface on from the side it faces: in world space, or with `own: 1` in the object's own space for things that move. Call it after `patch()`, never before, because `patch()` replaces the shader code. At low and mid `Q.tex` is 0: no surfaces are drawn, and `surf()` leaves the shader alone, because reading them for every pixel is too much for a weak graphics chip. Colours in `fine.js` and `trim.js` name their surface, which travels as the fourth number of the vertex colour.
 
 **Ordinary buildings.** `buildingGeo()` lifts each outline into walls and a flat roof. A floor is 3.3 m. Buildings are joined into tiles of 460 m. The style number, 0 to 7, picks a wall picture from the list `F` in `textures.js`. `detail()` adds shop signs, balconies and water tanks only near the camera.
 
@@ -256,16 +256,19 @@ To test it, run `npm test -- missions`, or only yours with `node tools/play.mjs 
 
 `LEVEL` in `main.js` sets the numbers for each level. With no choice made, touch screens get low, and other machines are judged by the name of their graphics chip.
 
-|                             | low                                    | mid                 | high                        |
-| --------------------------- | -------------------------------------- | ------------------- | --------------------------- |
-| People, cars                | 46, 20                                 | 90, 32              | 150, 44                     |
-| Shadow picture, pixels      | 1024                                   | 2048                | 4096                        |
-| Distance of street detail   | 260 m                                  | 390 m               | 520 m                       |
-| Reflections                 | Small, no glass, every second frame    | One image per frame | Two images per frame, finer |
-| Glow                        | Yes                                    | Yes, wider          | Yes, wider                  |
-| Fog                         | 8 steps, only when there is much of it | 14 steps            | 20 steps                    |
-| Corner shading              | No                                     | Yes                 | Yes, finer                  |
-| Lamps that light the street | 0                                      | 4                   | 6                           |
+|                                                      | low        | mid                                           | high                                          |
+| ---------------------------------------------------- | ---------- | --------------------------------------------- | --------------------------------------------- |
+| People, cars                                         | 46, 20     | 90, 32                                        | 150, 44                                       |
+| Shadow picture, pixels                               | 1024       | 2048                                          | 4096                                          |
+| Distance of street detail                            | 260 m      | 390 m                                         | 520 m                                         |
+| Reflections                                          | None       | Floor and water, one image every second frame | Also glass walls, two images per frame, finer |
+| PBR surfaces, window frames, pipes, street furniture | No         | No                                            | Yes                                           |
+| Glow                                                 | Yes        | Yes, wider                                    | Yes, wider                                    |
+| Fog                                                  | Plain haze | Plain haze                                    | Volumetric, 20 steps                          |
+| Corner shading                                       | No         | Yes                                           | Yes, finer                                    |
+| Lamps that light the street                          | 0          | 4                                             | 6                                             |
+
+Low and mid have to run on Intel graphics. Before you add something that is drawn for every pixel or makes the scene be drawn again, compare `node tools/perf.mjs low` and `node tools/perf.mjs mid` with `main`.
 
 | Address                       | Does                                                                                                                         |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |

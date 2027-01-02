@@ -25,7 +25,7 @@ import { U } from './env.js';
 import { fine } from './fine.js';
 import { REFL, REFLW, REFLG } from './mirror.js';
 import { additive } from './glow.js';
-import { S as SF, SIZE, surf, surfA, uvMaps, SURF_GLSL } from './surface.js';
+import { S as SF, SIZE, surf, surfA, uvMaps, surfGLSL } from './surface.js';
 import { facades, signAtlas, leafTex, frondTex, glowTex } from './textures.js';
 /**
  * Shared objects. ground: street meshes, water: the river and all ponds, lamps: list of street lamps,
@@ -210,7 +210,7 @@ function groundMat(kind) {
             ${rd ? 'varying vec2 vLat;' : ''}varying vec3 wp;
             uniform sampler2D noise;
             uniform float wet,rain,time;
-            ${SURF_GLSL}${REFL}float pud,rg;
+            ${surfGLSL()}${REFL}float pud,rg;
             vec3 gn;
           `,
         )
@@ -1190,7 +1190,7 @@ function facadeMat() {
             vec4 fA,fB;
             vec2 fO;
             float fK;
-            ${SURF_GLSL}
+            ${surfGLSL()}
             ${REFLG}
             vec3 emi;
             float hs(vec3 p) {
@@ -1961,8 +1961,8 @@ function trees(scene, W, Q) {
         limb(0.1, 3.3, 0, -0.1, 6.4, 1.5, 0.17, 0.08),
         limb(0.1, 3.1, 0, 0.5, 6.1, -1.7, 0.16, 0.07),
       ];
-      // roots that spread at the foot, and thinner branches inside the crown
-      for (let i = 0; i < 6; i++) {
+      // roots that spread at the foot, and thinner branches inside the crown, where the quality level wants fine things
+      for (let i = 0; i < 6 && Q.fine; i++) {
         const a = i * 1.047 + k * 0.4;
         t.push(
           limb(
@@ -1983,7 +1983,7 @@ function trees(scene, W, Q) {
         [0, 5.4, 1],
         [0.4, 5.1, -1.1],
       ])
-        for (const o of [-1, 1])
+        for (const o of Q.fine ? [-1, 1] : [])
           t.push(limb(x, y, z, x * 1.5 - z * o * 0.8, y + 1.5, z * 1.5 + x * o * 0.8, 0.065, 0.02));
       const map = leafTex(k),
         lf = new THREE.MeshStandardMaterial({

@@ -54,7 +54,7 @@ export class Game {
   /** scene, cam and env come from main.js. Q holds the detail settings, such as Q.people and Q.cars. */
   constructor(scene, cam, env, Q) {
     Object.assign(this, { scene, cam, env, Q });
-    this.ppl = new People(scene, Q.people + 100);
+    this.ppl = new People(scene, Q.people + 100, Q.near);
     this.p = new Player(this, this.ppl);
     this.tr = new Traffic(scene, Q.cars);
     this.crowd = new Crowd(this.ppl, Q.people);

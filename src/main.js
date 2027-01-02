@@ -52,22 +52,23 @@ const q = new URLSearchParams(location.search);
 /**
  * Quality levels. shadow: shadow map size in pixels. shadowR: half the width of the shadowed area, metres.
  * rain: number of drops. refl: width of the mirror images in pixels.
- * mirrors: how many of them are drawn per frame. glass: 1 if walls of glass get one. lite: 1 for simpler ground.
+ * mirrors: how many of them are drawn per frame, 0 turns them off. glass: 1 if walls of glass get one. lite: 1 for simpler ground.
  * leaf: leaf cards per tree. treeN: metres up to which trees are drawn in full. people, cars: how many.
  * lamps: real lights kept near the player. dpr: highest pixel ratio. ao: ambient occlusion, 0 off, 2 better.
- * tex: pixels per side of the PBR surfaces.
+ * tex: pixels per side of the PBR surfaces, 0 for none. near: how far people keep their fine bodies, 1 is normal.
  * det: metres around the camera that get balconies, signs and so on. fine: the same for window frames, pipes,
  * street furniture and other small things. smaa: smooth edges, 1 on.
  * glow: how wide lamps glow, in steps that each double the width.
- * fog: steps along the view, scale of its picture, street lamps with a halo, and the least fog worth drawing.
+ * fog: steps along the view, scale of its picture, street lamps with a halo, and the least fog worth
+ * drawing. null: plain haze instead, which costs nothing.
  */
 const LEVEL = {
   low: {
     shadow: 1024,
     shadowR: 90,
     rain: 2500,
-    refl: 384,
-    mirrors: 0.5,
+    refl: 1,
+    mirrors: 0,
     glass: 0,
     lite: 1,
     leaf: 70,
@@ -78,19 +79,20 @@ const LEVEL = {
     dpr: 1,
     ao: 0,
     det: 260,
-    fine: 70,
-    tex: 256,
+    fine: 0,
+    tex: 0,
     smaa: 0,
-    glow: 6,
-    fog: { steps: 8, scale: 0.34, lamps: 4, min: 0.0016 },
+    glow: 5,
+    near: 0.7,
+    fog: null,
   },
   mid: {
     shadow: 2048,
     shadowR: 120,
     rain: 5000,
     refl: 640,
-    mirrors: 1,
-    glass: 1,
+    mirrors: 0.5,
+    glass: 0,
     leaf: 110,
     treeN: 110,
     people: 90,
@@ -99,11 +101,12 @@ const LEVEL = {
     dpr: 1.25,
     ao: 1,
     det: 390,
-    fine: 110,
-    tex: 512,
+    fine: 0,
+    tex: 0,
     smaa: 1,
     glow: 7,
-    fog: { steps: 14, scale: 0.5, lamps: 8, min: 0.0004 },
+    near: 0.7,
+    fog: null,
   },
   high: {
     shadow: 4096,
@@ -124,6 +127,7 @@ const LEVEL = {
     tex: 512,
     smaa: 1,
     glow: 7,
+    near: 1,
     fog: { steps: 20, scale: 0.5, lamps: 14, min: 0.0004 },
   },
 };
@@ -249,9 +253,9 @@ async function boot() {
     ao.setQualityMode(Q.ao > 1 ? 'Low' : 'Performance');
     comp.addPass(ao);
   }
-  const fog = new Fog(Q, env, cam),
+  const fog = Q.fog && new Fog(Q, env, cam),
     glow = new Glow(Q.glow);
-  comp.addPass(fog);
+  if (fog) comp.addPass(fog);
   comp.addPass(glow.pass);
   const spd = new Speed(),
     sp = new EffectPass(cam, spd);
@@ -307,6 +311,8 @@ async function boot() {
     const sr = Q.shadowR;
     foc.set(cam.position.x + f3.x * sr * 0.62, 0, cam.position.z + f3.z * sr * 0.62);
     env.set(dt, cam, foc);
+    // without the fog pass the haze of the scene stands in for it
+    if (!fog) scene.fog.density += env.air.k * 0.7;
     g.metro.light(env);
     cityLights();
     landLights();
@@ -355,9 +361,9 @@ async function boot() {
       flat: [...CG.ground, ...CG.water, ...L.pools],
       always: [g.beacon, g.arrows, g.smoke, env.rain],
       fine: fineMeshes(),
-      haze: g.metro.under ? 0 : env.air.k,
+      haze: !fog || g.metro.under ? 0 : env.air.k,
     });
-    fog.update({ under: g.metro.under, lamps: CG.lamps, heads: g.hl, all: o.film });
+    fog?.update({ under: g.metro.under, lamps: CG.lamps, heads: g.hl, all: o.film });
     // so close to its walls, shading in the corners of a coach turns into smudges
     if (ao) ao.enabled = !(g.p.metro && !g.p.metro.st && !g.p.metro.out);
     comp.render(dt);
